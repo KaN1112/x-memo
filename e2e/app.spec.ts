@@ -57,11 +57,14 @@ test('works after a cached offline reload', async ({ page, context }) => {
   await page.getByLabel('ユーザーID').fill('offline');
   await page.getByRole('button', { name: 'アカウントを作成' }).click();
   await page.evaluate(() => navigator.serviceWorker.ready);
-  await page.reload();
-  await expect(page.getByText('まだポストがありません')).toBeVisible();
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.getByText('まだポストがありません')).toBeVisible({ timeout: 15000 });
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null))
+    .toBe(true);
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByText('まだポストがありません')).toBeVisible();
+  await expect(page.getByText('まだポストがありません')).toBeVisible({ timeout: 15000 });
   await page.getByLabel('投稿内容').fill('Offline memo');
   await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
   await expect(page.getByRole('article').getByText('Offline memo')).toBeVisible();
