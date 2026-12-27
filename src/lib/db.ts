@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { makeRules } from './simulation-rules';
+import { createFollowerState } from './follower-rules';
 import { zeroCounts } from './model';
 import type {
   Account,
@@ -22,6 +23,7 @@ import type {
   BookmarkFolder,
   LocalTrend,
   SearchHistory,
+  FollowerEvent,
 } from './model';
 
 export class XmemoDB extends Dexie {
@@ -50,6 +52,7 @@ export class XmemoDB extends Dexie {
   settings!: Table<Setting, string>;
   reminders!: Table<Reminder, string>;
   searchHistory!: Table<SearchHistory, string>;
+  followerEvents!: Table<FollowerEvent, string>;
   constructor(name = 'xmemo') {
     super(name);
     this.version(1).stores({
@@ -162,6 +165,18 @@ export class XmemoDB extends Dexie {
               }
             }
             sim.unit = 'seconds';
+          });
+      });
+    this.version(6)
+      .stores({
+        followerEvents: 'id, accountId, createdAt, postId, [accountId+createdAt]',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<Account, string>('accounts')
+          .toCollection()
+          .modify((account) => {
+            account.followerSim ??= createFollowerState();
           });
       });
   }

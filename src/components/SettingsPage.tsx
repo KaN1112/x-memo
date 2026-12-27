@@ -10,6 +10,7 @@ import { useT } from '@/lib/i18n';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import type { Modal } from './App';
 import { SimRulesEditor } from './SimRulesEditor';
+import { FollowerAnalytics, FollowerSettings } from './FollowerSettings';
 const sections = [
   'アカウント',
   'プロフィール',
@@ -18,6 +19,8 @@ const sections = [
   'アクセシビリティ、表示、言語',
   'メモ設定',
   'エンゲージメントシミュレーション',
+  'フォロワーシミュレーション',
+  'フォロワー分析',
   'Discord連携',
   'クラウド同期',
   'データ管理',
@@ -400,6 +403,14 @@ export function SettingsPage({
             )}
           </>
         )}
+        {section === 'フォロワーシミュレーション' && (
+          <FollowerSettings
+            key={`${active.id}:${JSON.stringify(active.followerSim?.customRules)}`}
+            account={active}
+            alert={alert}
+          />
+        )}
+        {section === 'フォロワー分析' && <FollowerAnalytics account={active} posts={posts} />}
         {section === 'Discord連携' && (
           <p className="help settings-note">
             {t('このローカル版にはDiscord認証が実装されていません。')}

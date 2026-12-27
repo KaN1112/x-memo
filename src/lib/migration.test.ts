@@ -33,24 +33,24 @@ it('upgrades version 4 records without resetting accounts, targets or increments
     seed: 123,
     rules: makeRules('fast'),
   };
-  await legacy
-    .table('posts')
-    .add({
-      id: 'p',
-      accountId: 'a',
-      body: 'Keep',
-      createdAt: 1000,
-      updatedAt: 1000,
-      mediaIds: [],
-      base: zeroCounts(),
-      sim,
-    });
+  await legacy.table('posts').add({
+    id: 'p',
+    accountId: 'a',
+    body: 'Keep',
+    createdAt: 1000,
+    updatedAt: 1000,
+    mediaIds: [],
+    base: zeroCounts(),
+    sim,
+  });
   legacy.close();
   const upgraded = new XmemoDB(name);
   try {
     await upgraded.open();
     expect((await upgraded.accounts.get('a'))?.handle).toBe('legacy');
     expect((await upgraded.accounts.get('a'))?.simRules?.views.minInterval).toBe(120);
+    expect((await upgraded.accounts.get('a'))?.followerSim?.increments).toBe(0);
+    expect(await upgraded.followerEvents.count()).toBe(0);
     const post = await upgraded.posts.get('p');
     expect(post?.body).toBe('Keep');
     expect(post?.sim.unit).toBe('seconds');

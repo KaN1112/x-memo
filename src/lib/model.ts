@@ -13,6 +13,44 @@ export const zeroCounts = (): Counts => ({
 });
 export type SimMode = 'off' | 'slow' | 'normal' | 'fast' | 'buzz' | 'random' | 'custom';
 export type CatchUp = 'immediate' | 'gradual' | 'foreground';
+export type FollowerMode = SimMode;
+export interface FollowerRules {
+  acquisitionChance: number;
+  minInterval: number;
+  maxInterval: number;
+  maxPerPost: number;
+  maxPerDay: number;
+  duration: number;
+  coupling: number;
+  naturalDecrease: boolean;
+  decreaseChance: number;
+}
+export interface FollowerState {
+  mode: FollowerMode;
+  linked: boolean;
+  naturalDecrease: boolean;
+  status: 'running' | 'paused' | 'stopped';
+  rules: FollowerRules;
+  customRules?: FollowerRules;
+  effectiveMode: FollowerMode;
+  randomMode: Exclude<FollowerMode, 'random' | 'custom' | 'off'>;
+  seed: number;
+  startedAt: number;
+  updatedAt: number;
+  nextAt: number;
+  increments: number;
+  manualOffset: number;
+  localFollowOffset: number;
+  earnedByPost: Record<string, number>;
+  observedScores: Record<string, number>;
+}
+export interface FollowerEvent {
+  id: string;
+  accountId: string;
+  postId?: string;
+  delta: 1 | -1;
+  createdAt: number;
+}
 export type Trend = 'quiet' | 'slow' | 'average' | 'popular' | 'viral' | 'late';
 export interface SimRule {
   enabled: boolean;
@@ -57,6 +95,7 @@ export interface Account {
   avatarRadius: number;
   followingBase?: number;
   followersBase?: number;
+  followerSim?: FollowerState;
   postsBase?: number;
   category?: string;
   profileColor?: string;

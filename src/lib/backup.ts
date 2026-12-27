@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db } from './db';
 import { defaultPrefs, id, metrics, type Account, type Post } from './model';
 import { makeRules } from './simulation-rules';
+import { createFollowerState } from './follower-rules';
 const tableNames = [
   'accounts',
   'posts',
@@ -12,6 +13,7 @@ const tableNames = [
   'bookmarks',
   'bookmarkFolders',
   'follows',
+  'followerEvents',
   'conversations',
   'conversationMembers',
   'messages',
@@ -58,7 +60,7 @@ const prefsSchema = z.object({
 });
 const uiSchema = z.object({ activeId: z.string(), prefs: prefsSchema });
 const manifestSchema = z.object({
-  schemaVersion: z.union([z.literal(4), z.literal(5)]),
+  schemaVersion: z.union([z.literal(4), z.literal(5), z.literal(6)]),
   exportedAt: z.number(),
   scope: z.enum(['all', 'account']),
   accountId: z.string().optional(),
@@ -72,6 +74,40 @@ const countsSchema = z.object({
   bookmarks: z.number().int().nonnegative(),
   views: z.number().int().nonnegative(),
 });
+const followerRulesSchema = z
+  .object({
+    acquisitionChance: z.number().min(0).max(1),
+    minInterval: z.number().int().min(1),
+    maxInterval: z.number().int().min(1),
+    maxPerPost: z.number().int().nonnegative(),
+    maxPerDay: z.number().int().nonnegative(),
+    duration: z.number().int().nonnegative(),
+    coupling: z.number().min(0).max(5),
+    naturalDecrease: z.boolean(),
+    decreaseChance: z.number().min(0).max(1),
+  })
+  .refine((rules) => rules.maxInterval >= rules.minInterval);
+const followerStateSchema = z
+  .object({
+    mode: prefsSchema.shape.simMode,
+    linked: z.boolean(),
+    naturalDecrease: z.boolean().optional(),
+    status: z.enum(['running', 'paused', 'stopped']),
+    rules: followerRulesSchema,
+    customRules: followerRulesSchema.optional(),
+    effectiveMode: prefsSchema.shape.simMode,
+    randomMode: z.enum(['slow', 'normal', 'fast', 'buzz']),
+    seed: z.number().int(),
+    startedAt: z.number().finite(),
+    updatedAt: z.number().finite(),
+    nextAt: z.number().finite(),
+    increments: z.number().int(),
+    manualOffset: z.number().int(),
+    localFollowOffset: z.number().int(),
+    earnedByPost: z.record(z.string(), z.number().int().nonnegative()),
+    observedScores: z.record(z.string(), z.number().nonnegative().finite()),
+  })
+  .passthrough();
 const accountSchema = z
   .object({
     id: z.string(),
@@ -82,6 +118,7 @@ const accountSchema = z
     avatarRadius: z.number().min(0).max(100),
     simMode: prefsSchema.shape.simMode.optional(),
     simRules: rulesSchema.optional(),
+    followerSim: followerStateSchema.optional(),
   })
   .passthrough();
 const postSchema = z
@@ -137,6 +174,7 @@ const references: Record<string, Record<string, string>> = {
   bookmarks: { accountId: 'accounts', postId: 'posts', folderId: 'bookmarkFolders' },
   bookmarkFolders: { accountId: 'accounts' },
   follows: { followerId: 'accounts', followingId: 'accounts' },
+  followerEvents: { accountId: 'accounts', postId: 'posts' },
   conversations: { mutedBy: 'accounts', deletedBy: 'accounts' },
   conversationMembers: { conversationId: 'conversations', accountId: 'accounts' },
   messages: {
@@ -178,6 +216,17 @@ function validateReferences(data: Record<string, Record<string, unknown>[]>) {
           throw new Error(`${name}.${field} の参照先がありません。`);
       }
     }
+  const postOwners = new Map(data.posts.map((post) => [String(post.id), String(post.accountId)]));
+  for (const account of data.accounts as unknown as Account[]) {
+    const sim = account.followerSim;
+    if (!sim) continue;
+    for (const postId of [...Object.keys(sim.earnedByPost), ...Object.keys(sim.observedScores)])
+      if (postOwners.get(postId) !== account.id)
+        throw new Error('フォロワー状態の投稿参照が無効です。');
+  }
+  for (const event of data.followerEvents)
+    if (event.postId && postOwners.get(String(event.postId)) !== event.accountId)
+      throw new Error('フォロワー履歴の投稿参照が無効です。');
 }
 function storedUI() {
   if (typeof localStorage === 'undefined') return undefined;
@@ -243,6 +292,13 @@ export async function exportBackup(accountId?: string) {
         selected = records.filter(
           (r) => r.accountId === accountId && ownPostIds.has(String(r.postId)),
         );
+      else if (name === 'followerEvents')
+        selected = records
+          .filter((r) => r.accountId === accountId)
+          .map((r) => ({
+            ...r,
+            postId: ownPostIds.has(String(r.postId)) ? r.postId : undefined,
+          }));
       else if (['drafts', 'bookmarkFolders', 'lists', 'searchHistory'].includes(name))
         selected = records.filter((r) => r.accountId === accountId);
       else if (name === 'notifications')
@@ -266,7 +322,7 @@ export async function exportBackup(accountId?: string) {
   zip.file(
     'manifest.json',
     JSON.stringify({
-      schemaVersion: 5,
+      schemaVersion: 6,
       exportedAt: Date.now(),
       scope: accountId ? 'account' : 'all',
       accountId,
@@ -297,6 +353,18 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
   const data: Record<string, Record<string, unknown>[]> = {};
   for (const name of tableNames) data[name] = (raw[name] ?? []) as Record<string, unknown>[];
   for (const account of data.accounts) accountSchema.parse(account);
+  for (const account of data.accounts as unknown as Account[]) {
+    if (manifest.schemaVersion === 6 && !account.followerSim)
+      throw new Error('フォロワー状態がありません。');
+    account.followerSim ??= createFollowerState();
+  }
+  for (const event of data.followerEvents)
+    z.object({
+      accountId: z.string(),
+      postId: z.string().optional(),
+      delta: z.union([z.literal(1), z.literal(-1)]),
+      createdAt: z.number().finite(),
+    }).parse(event);
   for (const post of data.posts) postSchema.parse(post);
   for (const media of data.media) mediaSchema.parse(media);
   if (manifest.schemaVersion === 4) {
@@ -369,6 +437,23 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
         for (const key of ['mediaIds', 'mutedIds', 'blockedIds', 'deletedBy'])
           if (Array.isArray(record[key]))
             record[key] = (record[key] as string[]).map((value) => map.get(value) ?? value);
+        if (name === 'accounts' && record.followerSim) {
+          const state = record.followerSim as Account['followerSim'];
+          if (state) {
+            state.earnedByPost = Object.fromEntries(
+              Object.entries(state.earnedByPost).map(([postId, count]) => [
+                map.get(postId) ?? postId,
+                count,
+              ]),
+            );
+            state.observedScores = Object.fromEntries(
+              Object.entries(state.observedScores).map(([postId, score]) => [
+                map.get(postId) ?? postId,
+                score,
+              ]),
+            );
+          }
+        }
       }
     const existing = new Set((await db.accounts.toArray()).map((a) => a.handle));
     for (const account of data.accounts) {

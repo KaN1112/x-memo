@@ -1,5 +1,6 @@
 import { db } from './db';
 import { createSimulation } from './simulation';
+import { createFollowerState } from './follower-rules';
 import {
   type Account,
   type AppPrefs,
@@ -43,6 +44,7 @@ export async function createAccount(input: {
     avatarRadius: input.avatarRadius ?? 12,
     mutedIds: [],
     blockedIds: [],
+    followerSim: createFollowerState(time),
   };
   await db.transaction('rw', [db.accounts, db.media], async () => {
     await db.accounts.add(account);
@@ -288,6 +290,7 @@ export async function deletePost(post: Post) {
       db.pollVotes,
       db.reminders,
       db.notifications,
+      db.followerEvents,
     ],
     async () => {
       await db.posts.delete(post.id);
@@ -298,7 +301,12 @@ export async function deletePost(post: Post) {
           .modify({ [field]: undefined });
       await db.accounts.toCollection().modify((account) => {
         if (account.pinnedPostId === post.id) delete account.pinnedPostId;
+        if (account.followerSim) {
+          delete account.followerSim.earnedByPost[post.id];
+          delete account.followerSim.observedScores[post.id];
+        }
       });
+      await db.followerEvents.where('postId').equals(post.id).modify({ postId: undefined });
       await db.media.where('postId').equals(post.id).delete();
       await db.likes.where('postId').equals(post.id).delete();
       await db.reposts.where('postId').equals(post.id).delete();
@@ -337,6 +345,7 @@ export async function deleteAccount(accountId: string) {
       db.messages,
       db.messageReactions,
       db.pollVotes,
+      db.followerEvents,
     ],
     async () => {
       const ownedLists = await db.lists.where('accountId').equals(accountId).primaryKeys();
@@ -369,6 +378,7 @@ export async function deleteAccount(accountId: string) {
         db.lists,
         db.reminders,
         db.searchHistory,
+        db.followerEvents,
       ])
         await table.where('accountId').equals(accountId).delete();
       await db.follows.where('followerId').equals(accountId).delete();

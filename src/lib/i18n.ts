@@ -2,6 +2,38 @@
 import { useUI } from './store';
 
 const english: Record<string, string> = {
+  フォロワーシミュレーション: 'Follower simulation',
+  フォロワー分析: 'Follower analytics',
+  'フォロワー数はXmemo内のシミュレーションです。実際のXのフォロワーや外部ユーザーの操作ではありません。架空のアカウントや通知は作成しません。':
+    'Follower counts are simulated inside Xmemo. They do not represent X followers or external users. No fictional accounts or notifications are created.',
+  '実際のシミュレーション履歴から集計します。フォロワー一覧やフォロー通知は生成しません。':
+    'Calculated from actual simulation history. No follower profiles or follow notifications are generated.',
+  エンゲージメントモードと連動: 'Link to engagement mode',
+  '現在のアカウントの投稿モードを継承します。': 'Inherit the current account’s post mode.',
+  このアカウントのフォロワーモード: 'Follower mode for this account',
+  自然減少: 'Natural decrease',
+  '初期状態はOFFです。履歴に減少を記録します。':
+    'Off by default. Decreases are recorded in history.',
+  自動増加の状態: 'Automatic growth status',
+  実行中: 'Running',
+  一時停止中: 'Paused',
+  停止中: 'Stopped',
+  再開: 'Resume',
+  カスタム設定: 'Custom settings',
+  フォロワー獲得確率: 'Follower acquisition probability',
+  投稿ごとの最大獲得数: 'Maximum gained per post',
+  '1日あたりの最大増加数': 'Maximum gained per day',
+  エンゲージメントとの連動強度: 'Engagement coupling',
+  自然減少確率: 'Natural decrease probability',
+  現在のフォロワー数: 'Current followers',
+  本日の増加数: 'Gained today',
+  過去7日間の増加数: 'Gained in 7 days',
+  過去30日間の増加数: 'Gained in 30 days',
+  フォロワー推移: 'Follower trend',
+  過去30日間のフォロワー推移: 'Follower trend over 30 days',
+  '30日前': '30 days ago',
+  投稿ごとの獲得フォロワー数: 'Followers gained per post',
+  '獲得履歴はまだありません。': 'No growth history yet.',
   ホーム: 'Home',
   話題を検索: 'Explore',
   通知: 'Notifications',

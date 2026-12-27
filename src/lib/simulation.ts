@@ -1,5 +1,6 @@
 import { db } from './db';
 import { makeRules } from './simulation-rules';
+import { runFollowerTick } from './follower-simulation';
 export { makeRules } from './simulation-rules';
 import {
   type AppPrefs,
@@ -193,6 +194,7 @@ export async function runSimulationTick(prefs: AppPrefs) {
           await db.posts.update(post.id, { 'sim.status': 'stopped' });
       });
     }
+    await runFollowerTick(prefs, time);
   };
   if (typeof navigator !== 'undefined' && navigator.locks)
     await navigator.locks.request('xmemo-simulation', execute);

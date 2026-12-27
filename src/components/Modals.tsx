@@ -13,6 +13,7 @@ import {
 } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { createSimulation, makeRules, validateRules } from '@/lib/simulation';
+import { displayedFollowerCount, rebaseFollowerCount } from '@/lib/follower-rules';
 import { useT } from '@/lib/i18n';
 import {
   type Account,
@@ -112,9 +113,20 @@ export function ModalContent({
     return (
       <ProfileForm
         account={active}
-        onSave={async (changes) => {
+        onSave={async (changes, followersEdited) => {
           try {
-            await db.accounts.update(active.id, changes);
+            await db.transaction('rw', [db.accounts, db.follows], async () => {
+              const latest = await db.accounts.get(active.id);
+              if (!latest) throw new Error('アカウントが見つかりません。');
+              if (followersEdited) {
+                const localCount = await db.follows.where('followingId').equals(active.id).count();
+                Object.assign(
+                  changes,
+                  rebaseFollowerCount(latest, changes.followersBase!, localCount),
+                );
+              }
+              await db.accounts.update(active.id, changes);
+            });
             close();
             alert(t('保存しました'));
           } catch (e) {
@@ -295,7 +307,7 @@ function ProfileForm({
   onSave,
 }: {
   account: Account;
-  onSave: (v: Partial<Account>) => void;
+  onSave: (v: Partial<Account>, followersEdited: boolean) => void;
 }) {
   const t = useT();
   const [name, setName] = useState(account.name),
@@ -314,6 +326,7 @@ function ProfileForm({
     [radius, setRadius] = useState(account.avatarRadius),
     [followingBase, setFollowingBase] = useState(account.followingBase ?? 0),
     [followersBase, setFollowersBase] = useState(account.followersBase ?? 0),
+    [followersEdited, setFollowersEdited] = useState(false),
     [postsBase, setPostsBase] = useState(account.postsBase ?? 0),
     [category, setCategory] = useState(account.category ?? ''),
     [profileColor, setProfileColor] = useState(account.profileColor ?? '#1d9bf0'),
@@ -323,6 +336,14 @@ function ProfileForm({
     [headerRemoved, setHeaderRemoved] = useState(false),
     [avatar, setAvatar] = useState<File>(),
     [header, setHeader] = useState<File>();
+  const localFollows = useLiveQuery(
+    () => db.follows.where('followingId').equals(account.id).count(),
+    [account.id],
+  );
+  useEffect(() => {
+    if (!followersEdited && localFollows !== undefined)
+      setFollowersBase(displayedFollowerCount(account, localFollows));
+  }, [account, localFollows, followersEdited]);
   const avatarUrl = useProfilePreview(avatarRemoved ? undefined : account.avatarMediaId, avatar);
   const headerUrl = useProfilePreview(headerRemoved ? undefined : account.headerMediaId, header);
   return (
@@ -354,7 +375,6 @@ function ProfileForm({
           avatarShape: shape,
           avatarRadius: radius,
           followingBase,
-          followersBase,
           postsBase,
           category,
           profileColor,
@@ -362,11 +382,12 @@ function ProfileForm({
           headerCrop,
           updatedAt: now(),
         };
+        if (followersEdited) changes.followersBase = followersBase;
         if (avatarRemoved) changes.avatarMediaId = undefined;
         if (headerRemoved) changes.headerMediaId = undefined;
         if (avatar) changes.avatarMediaId = await saveMedia(avatar, account.id);
         if (header) changes.headerMediaId = await saveMedia(header, account.id);
-        onSave(changes);
+        onSave(changes, followersEdited);
       }}
     >
       <div className="profile-edit-images">
@@ -622,7 +643,10 @@ function ProfileForm({
             type="number"
             min="0"
             value={followersBase}
-            onChange={(e) => setFollowersBase(+e.target.value)}
+            onChange={(e) => {
+              setFollowersBase(+e.target.value);
+              setFollowersEdited(true);
+            }}
           />
         </div>
       </div>

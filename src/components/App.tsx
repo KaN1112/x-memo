@@ -34,6 +34,7 @@ import {
   toggleReaction,
 } from '@/lib/actions';
 import { runSimulationTick } from '@/lib/simulation';
+import { displayedFollowerCount } from '@/lib/follower-rules';
 import { type Account, type Post, id, now } from '@/lib/model';
 import { useUI } from '@/lib/store';
 import { tr, useT } from '@/lib/i18n';
@@ -234,14 +235,28 @@ export default function App() {
       }
     };
     const start = async () => {
-      const lastSeen = Number(localStorage.getItem('xmemo-last-seen') ?? 0);
-      if (prefs.catchUp === 'foreground' && lastSeen && now() - lastSeen > 10000) {
-        const gap = now() - lastSeen;
-        await db.posts.toCollection().modify((post) => {
-          if (post.sim?.status === 'running')
-            for (const metric of Object.keys(post.sim.nextAt) as (keyof typeof post.sim.nextAt)[])
-              post.sim.nextAt[metric] = (post.sim.nextAt[metric] ?? now()) + gap;
-        });
+      if (prefs.catchUp === 'foreground') {
+        const shift = async () => {
+          const time = now();
+          const lastSeen = Number(localStorage.getItem('xmemo-last-seen') ?? 0);
+          if (!lastSeen || time - lastSeen <= 10000) return;
+          const gap = time - lastSeen;
+          await db.transaction('rw', [db.posts, db.accounts], async () => {
+            await db.posts.toCollection().modify((post) => {
+              if (post.sim?.status === 'running')
+                for (const metric of Object.keys(
+                  post.sim.nextAt,
+                ) as (keyof typeof post.sim.nextAt)[])
+                  post.sim.nextAt[metric] = (post.sim.nextAt[metric] ?? time) + gap;
+            });
+            await db.accounts.toCollection().modify((account) => {
+              if (account.followerSim?.status === 'running') account.followerSim.nextAt += gap;
+            });
+          });
+          localStorage.setItem('xmemo-last-seen', String(time));
+        };
+        if (navigator.locks) await navigator.locks.request('xmemo-simulation', shift);
+        else await shift();
       }
       if (!stopped) {
         await tick();
@@ -531,6 +546,16 @@ export default function App() {
                     <BadgeMark account={a} />
                   </strong>
                   <small className="muted">@{a.handle}</small>
+                  <small className="muted">
+                    {formatExactCount(
+                      displayedFollowerCount(
+                        a,
+                        follows.filter((f) => f.followingId === a.id).length,
+                      ),
+                      prefs.language,
+                    )}{' '}
+                    {t('フォロワー')}
+                  </small>
                 </span>
                 {a.id === active?.id && <Check size={18} />}
               </button>
@@ -1164,8 +1189,12 @@ export default function App() {
                 <span>
                   <b>
                     {formatExactCount(
-                      (active?.followersBase ?? 0) +
-                        follows.filter((f) => f.followingId === active?.id).length,
+                      active
+                        ? displayedFollowerCount(
+                            active,
+                            follows.filter((f) => f.followingId === active.id).length,
+                          )
+                        : 0,
                       prefs.language,
                     )}
                   </b>{' '}
@@ -1193,6 +1222,16 @@ export default function App() {
                         <BadgeMark account={a} />
                       </strong>
                       <small className="muted">@{a.handle}</small>
+                      <small className="muted">
+                        {formatExactCount(
+                          displayedFollowerCount(
+                            a,
+                            follows.filter((f) => f.followingId === a.id).length,
+                          ),
+                          prefs.language,
+                        )}{' '}
+                        {t('フォロワー')}
+                      </small>
                     </span>
                     {a.id === active?.id && <Check size={18} />}
                   </button>
@@ -1623,8 +1662,10 @@ function ProfileView({
           <button onClick={() => setFollowList('followers')}>
             <strong>
               {formatExactCount(
-                (account.followersBase ?? 0) +
+                displayedFollowerCount(
+                  account,
                   follows.filter((f) => f.followingId === account.id).length,
+                ),
                 language,
               )}
             </strong>{' '}
