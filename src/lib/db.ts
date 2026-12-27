@@ -1,4 +1,6 @@
 import Dexie, { type Table } from 'dexie';
+import { makeRules } from './simulation-rules';
+import { zeroCounts } from './model';
 import type {
   Account,
   Post,
@@ -48,8 +50,8 @@ export class XmemoDB extends Dexie {
   settings!: Table<Setting, string>;
   reminders!: Table<Reminder, string>;
   searchHistory!: Table<SearchHistory, string>;
-  constructor() {
-    super('xmemo');
+  constructor(name = 'xmemo') {
+    super(name);
     this.version(1).stores({
       accounts: 'id, &handle, createdAt',
       posts: 'id, accountId, createdAt, scheduledAt, replyToId, quoteId, threadId',
@@ -98,6 +100,70 @@ export class XmemoDB extends Dexie {
       listMembers: 'id, listId, accountId',
       messageReactions: 'id, &[messageId+accountId+emoji], messageId, accountId',
     });
+    this.version(5)
+      .stores({
+        posts:
+          'id, accountId, createdAt, scheduledAt, replyToId, quoteId, threadId, archived, sim.status',
+        accounts: 'id, &handle, createdAt',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<Account, string>('accounts')
+          .toCollection()
+          .modify((account) => {
+            if (!account.simRules) return;
+            for (const rule of Object.values(account.simRules)) {
+              rule.minInterval *= 60;
+              rule.maxInterval *= 60;
+              rule.duration *= 60;
+              rule.delay *= 60;
+            }
+          });
+        await tx
+          .table<Post, string>('posts')
+          .toCollection()
+          .modify((post) => {
+            if (!post.sim) {
+              post.sim = {
+                unit: 'seconds',
+                enabled: false,
+                mode: 'off',
+                status: 'stopped',
+                startedAt: post.createdAt,
+                updatedAt: post.updatedAt,
+                nextAt: {},
+                increments: zeroCounts(),
+                targets: zeroCounts(),
+                speeds: zeroCounts(),
+                trend: 'quiet',
+                seed: 0,
+                rules: makeRules('off'),
+              };
+              return;
+            }
+            if (post.sim.unit === 'seconds') return;
+            const sim = post.sim;
+            if (sim.mode === 'custom') {
+              for (const rule of Object.values(sim.rules)) {
+                rule.minInterval *= 60;
+                rule.maxInterval *= 60;
+                rule.duration *= 60;
+                rule.delay *= 60;
+              }
+            } else {
+              sim.rules = makeRules(sim.mode);
+              if (sim.mode === 'fast') sim.targets.views = Math.max(4, sim.targets.views);
+              if (sim.status === 'running') {
+                const time = Date.now();
+                for (const metric of Object.keys(sim.nextAt) as (keyof typeof sim.nextAt)[]) {
+                  if (sim.increments[metric] < sim.targets[metric])
+                    sim.nextAt[metric] = time + sim.rules[metric].minInterval * 1000;
+                }
+              }
+            }
+            sim.unit = 'seconds';
+          });
+      });
   }
 }
 export const db = new XmemoDB();

@@ -23,6 +23,7 @@ import {
 } from './simulation';
 import { defaultPrefs, id, zeroCounts } from './model';
 import { exportBackup, importBackup } from './backup';
+import { formatExactCount, safeCount } from './actions';
 
 beforeEach(async () => {
   for (const table of db.tables) await table.clear();
@@ -82,6 +83,25 @@ describe('local accounts and posts', () => {
     await importBackup(file, 'replace');
     expect(await db.accounts.count()).toBe(1);
     expect((await db.posts.toArray())[0].body).toBe('Backup me');
+  });
+  it('imports a version 4 backup without rerolling simulated counts', async () => {
+    const account = await createAccount({ name: 'Legacy', handle: 'legacy' });
+    const post = await createPost(account.id, 'Existing', defaultPrefs);
+    const target = post.sim.targets.views;
+    const zip = await JSZip.loadAsync(await exportBackup());
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
+    const data = JSON.parse(await zip.file('data.json')!.async('string'));
+    manifest.schemaVersion = 4;
+    delete data.posts[0].sim.unit;
+    data.accounts[0].simRules = makeRules('normal');
+    zip.file('manifest.json', JSON.stringify(manifest));
+    zip.file('data.json', JSON.stringify(data));
+    const old = await zip.generateAsync({ type: 'blob' });
+    await importBackup(new File([old], 'old.zip', { type: 'application/zip' }), 'replace');
+    const restored = await db.posts.get(post.id);
+    expect(restored?.sim.unit).toBe('seconds');
+    expect(restored?.sim.targets.views).toBe(target);
+    expect((await db.accounts.get(account.id))?.simRules?.views.minInterval).toBe(60);
   });
   it('imports an account backup with its polls and without foreign post links', async () => {
     const a = await createAccount({ name: 'A', handle: 'a' });
@@ -166,6 +186,21 @@ describe('local accounts and posts', () => {
   });
 });
 describe('simulation', () => {
+  it('uses second-based normal intervals and guarantees fast view growth', () => {
+    const normal = makeRules('normal');
+    expect([normal.views.minInterval, normal.views.maxInterval]).toEqual([1, 5]);
+    expect([normal.likes.minInterval, normal.likes.maxInterval]).toEqual([3, 20]);
+    const fast = createSimulation('fast', Date.now());
+    expect(fast.unit).toBe('seconds');
+    expect(fast.targets.views).toBeGreaterThanOrEqual(4);
+    expect(fast.nextAt.views! - fast.startedAt).toBeLessThan(5000);
+  });
+  it('formats profile values exactly and rejects unsafe counters', () => {
+    expect(formatExactCount(95425, 'ja')).toBe('95,425');
+    expect(formatExactCount(1000000, 'en')).toBe('1,000,000');
+    expect(safeCount(Number.MAX_SAFE_INTEGER + 1)).toBeNull();
+    expect(safeCount(-1)).toBeNull();
+  });
   it('applies account custom rules to new posts and preserves thread links', async () => {
     const account = await createAccount({ name: 'A', handle: 'a' });
     const rules = makeRules('normal');

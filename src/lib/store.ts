@@ -1,7 +1,7 @@
 'use client';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { type AppPrefs, defaultPrefs } from './model';
+import { type AppPrefs, defaultPrefs, metrics } from './model';
 type UIState = {
   activeId: string;
   prefs: AppPrefs;
@@ -16,6 +16,22 @@ export const useUI = create<UIState>()(
       setActiveId: (activeId) => set({ activeId }),
       setPrefs: (patch) => set((state) => ({ prefs: { ...state.prefs, ...patch } })),
     }),
-    { name: 'xmemo-ui' },
+    {
+      name: 'xmemo-ui',
+      version: 2,
+      migrate: (persisted) => {
+        const state = persisted as UIState;
+        const rules = state.prefs?.customRules;
+        if (rules)
+          for (const metric of metrics) {
+            const rule = rules[metric];
+            rule.minInterval *= 60;
+            rule.maxInterval *= 60;
+            rule.duration *= 60;
+            rule.delay *= 60;
+          }
+        return state;
+      },
+    },
   ),
 );

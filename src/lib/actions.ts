@@ -418,6 +418,12 @@ export function formatCount(value: number, language: 'ja' | 'en') {
   if (value >= 1000) return `${+(value / 1000).toFixed(1)}K`;
   return String(value);
 }
+export function formatExactCount(value: number, language: 'ja' | 'en') {
+  return new Intl.NumberFormat(language === 'ja' ? 'ja-JP' : 'en-US').format(value);
+}
+export function safeCount(value: number) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
 export function safeUrl(value: string) {
   try {
     const url = new URL(value);

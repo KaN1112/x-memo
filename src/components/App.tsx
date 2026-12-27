@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Bell,
@@ -15,14 +15,30 @@ import {
   ArrowLeft,
   MoreHorizontal,
   Pin,
+  MapPin,
+  Link as LinkIcon,
+  Cake,
+  CalendarDays,
+  BriefcaseBusiness,
+  Check,
+  ChevronDown,
+  Plus,
 } from 'lucide-react';
 import { db } from '@/lib/db';
-import { createAccount, createPost, safeUrl, toggleFollow, toggleReaction } from '@/lib/actions';
+import {
+  createAccount,
+  createPost,
+  formatExactCount,
+  safeUrl,
+  toggleFollow,
+  toggleReaction,
+} from '@/lib/actions';
 import { runSimulationTick } from '@/lib/simulation';
 import { type Account, type Post, id, now } from '@/lib/model';
 import { useUI } from '@/lib/store';
 import { tr, useT } from '@/lib/i18n';
-import { Avatar, BadgeMark, Composer, Dialog, PostCard, type PostAction } from './UI';
+import { Avatar, BadgeMark, Composer, Dialog, PostCard, PostDetail, type PostAction } from './UI';
+import { ImageViewer } from './ImageViewer';
 import { ModalContent } from './Modals';
 import { SettingsPage } from './SettingsPage';
 import { MessagesPage } from './MessagesPage';
@@ -78,9 +94,11 @@ export default function App() {
   const [page, setPage] = useState<Page>('home'),
     [profileId, setProfileId] = useState(''),
     [postId, setPostId] = useState('');
+  const postOrigin = useRef<{ page: Page; y: number }>({ page: 'home', y: 0 });
   const [modal, setModal] = useState<Modal>(null),
     [toast, setToast] = useState(''),
     [drawer, setDrawer] = useState(false),
+    [drawerAccounts, setDrawerAccounts] = useState(false),
     [switcher, setSwitcher] = useState(false);
   const [homeTab, setHomeTab] = useState('おすすめ'),
     [sort, setSort] = useState<'new' | 'old' | 'popular' | 'random'>('new'),
@@ -93,6 +111,26 @@ export default function App() {
   const posts =
     useLiveQuery(() => db.posts.orderBy('createdAt').reverse().limit(limit).toArray(), [limit]) ??
     EMPTY;
+  const directPost = useLiveQuery(() => (postId ? db.posts.get(postId) : undefined), [postId]);
+  const detailReplies =
+    useLiveQuery(async () => {
+      if (!postId) return [] as Post[];
+      const [replies, quotes, thread] = await Promise.all([
+        db.posts.where('replyToId').equals(postId).toArray(),
+        db.posts.where('quoteId').equals(postId).toArray(),
+        db.posts
+          .where('threadId')
+          .equals(directPost?.threadId ?? postId)
+          .toArray(),
+      ]);
+      return [
+        ...new Map(
+          [...replies, ...quotes, ...thread]
+            .filter((post) => post.id !== postId)
+            .map((post) => [post.id, post]),
+        ).values(),
+      ].sort((a, b) => a.createdAt - b.createdAt);
+    }, [postId, directPost?.threadId]) ?? EMPTY;
   const likes = useLiveQuery(() => db.likes.toArray(), []) ?? EMPTY;
   const reposts = useLiveQuery(() => db.reposts.toArray(), []) ?? EMPTY;
   const bookmarks = useLiveQuery(() => db.bookmarks.toArray(), []) ?? EMPTY;
@@ -122,13 +160,21 @@ export default function App() {
           ? ['#fff', '#0f1419', '#536471', '#eff3f4', '#f7f9f9']
           : theme === 'dim'
             ? ['#15202b', '#f7f9f9', '#8b98a5', '#38444d', '#1e2732']
-            : ['#000', '#e7e9ea', '#71767b', '#2f3336', '#080808'];
+            : ['#000', '#e7e9ea', '#71767b', '#2f3336', '#16181c'];
       ['--bg', '--text', '--muted', '--border', '--hover'].forEach((k, i) =>
         document.documentElement.style.setProperty(k, palette[i]),
       );
       document.documentElement.style.setProperty('--accent', prefs.accent);
       document.documentElement.style.setProperty('--font-scale', String(prefs.fontScale));
       document.documentElement.lang = prefs.language;
+      document.documentElement.style.colorScheme = theme === 'light' ? 'light' : 'dark';
+      let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (!themeMeta) {
+        themeMeta = document.createElement('meta');
+        themeMeta.name = 'theme-color';
+        document.head.appendChild(themeMeta);
+      }
+      themeMeta.content = palette[0];
     };
     apply();
     if (prefs.syncSystem) systemTheme.addEventListener('change', apply);
@@ -136,6 +182,20 @@ export default function App() {
   }, [prefs]);
   useEffect(() => {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }, []);
+  useEffect(() => {
+    const onPop = () => {
+      const requested = new URLSearchParams(location.search).get('post');
+      if (requested) {
+        setPostId(requested);
+        setPage('post');
+      } else {
+        setPage(postOrigin.current.page);
+        requestAnimationFrame(() => window.scrollTo(0, postOrigin.current.y));
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
   useEffect(() => {
     const requested = new URLSearchParams(location.search).get('post');
@@ -185,7 +245,7 @@ export default function App() {
       }
       if (!stopped) {
         await tick();
-        timer = setInterval(() => void tick(), 2500);
+        timer = setInterval(() => void tick(), 1000);
       }
     };
     void start();
@@ -199,8 +259,26 @@ export default function App() {
     const timer = setTimeout(() => setToast(''), 3000);
     return () => clearTimeout(timer);
   }, [toast]);
+  useEffect(() => {
+    if (!drawer) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawer(false);
+    };
+    document.addEventListener('keydown', close);
+    return () => {
+      document.body.style.overflow = previous;
+      document.removeEventListener('keydown', close);
+    };
+  }, [drawer]);
   const alert = (message: string) => setToast(t(message));
   const go = (next: Page) => {
+    if (page === 'post' && next !== 'post') {
+      const url = new URL(location.href);
+      url.searchParams.delete('post');
+      history.replaceState(null, '', url);
+    }
     setPage(next);
     setDrawer(false);
     setSwitcher(false);
@@ -229,7 +307,11 @@ export default function App() {
   };
   const handleAction = async (action: PostAction, post: Post) => {
     if (action === 'details') {
+      if (page !== 'post') postOrigin.current = { page, y: window.scrollY };
       setPostId(post.id);
+      const url = new URL(location.href);
+      url.searchParams.set('post', post.id);
+      history.pushState(null, '', url);
       go('post');
       return;
     }
@@ -353,7 +435,19 @@ export default function App() {
     return result;
   }, [posts, search, searchTab]);
   const currentProfile = accounts.find((a) => a.id === (profileId || active?.id)) ?? active;
-  const detailPost = posts.find((p) => p.id === postId);
+  const profilePostCount =
+    useLiveQuery(
+      () =>
+        currentProfile
+          ? db.posts
+              .where('accountId')
+              .equals(currentProfile.id)
+              .and((post) => !post.replyToId)
+              .count()
+          : 0,
+      [currentProfile?.id],
+    ) ?? 0;
+  const detailPost = directPost;
   const unread = notifications.filter((n) => n.accountId === active?.id && !n.read).length;
   if (dbError)
     return (
@@ -430,8 +524,15 @@ export default function App() {
                   go('home');
                 }}
               >
-                <Avatar account={a} size={30} />
-                {a.name}
+                <Avatar account={a} size={38} />
+                <span className="switcher-label">
+                  <strong>
+                    {a.name}
+                    <BadgeMark account={a} />
+                  </strong>
+                  <small className="muted">@{a.handle}</small>
+                </span>
+                {a.id === active?.id && <Check size={18} />}
               </button>
             ))}
             <button
@@ -459,25 +560,59 @@ export default function App() {
         <header className="page-header">
           <button
             className="icon-button mobile-menu"
+            style={page === 'profile' || page === 'post' ? { display: 'none' } : undefined}
             onClick={() => setDrawer(true)}
             aria-label={t('メニュー')}
           >
             <Avatar account={active} size={30} />
           </button>
-          {page === 'post' && (
-            <button className="icon-button" onClick={() => go('home')} aria-label={t('戻る')}>
+          {(page === 'post' || page === 'profile') && (
+            <button
+              className="icon-button"
+              onClick={() => {
+                if (page === 'post') {
+                  const url = new URL(location.href);
+                  url.searchParams.delete('post');
+                  history.replaceState(null, '', url);
+                  setPage(postOrigin.current.page);
+                  requestAnimationFrame(() => window.scrollTo(0, postOrigin.current.y));
+                } else go('home');
+              }}
+              aria-label={t('戻る')}
+            >
               <ArrowLeft />
             </button>
           )}
-          <span>
-            {page === 'profile'
-              ? currentProfile?.name
-              : page === 'post'
-                ? t('ポスト')
-                : page === 'drafts'
-                  ? t('下書き')
-                  : t(nav.find((n) => n.page === page)?.label ?? '')}
+          <span className="header-title">
+            {page === 'profile' ? (
+              <span>
+                {currentProfile?.name}
+                <BadgeMark account={currentProfile} />
+                <small className="muted header-subtitle">
+                  {formatExactCount(
+                    (currentProfile?.postsBase ?? 0) + profilePostCount,
+                    prefs.language,
+                  )}{' '}
+                  {t('件のポスト')}
+                </small>
+              </span>
+            ) : page === 'post' ? (
+              t('ポスト')
+            ) : page === 'drafts' ? (
+              t('下書き')
+            ) : (
+              t(nav.find((n) => n.page === page)?.label ?? '')
+            )}
           </span>
+          {page === 'profile' && (
+            <button
+              className="icon-button header-search"
+              aria-label={t('検索')}
+              onClick={() => go('explore')}
+            >
+              <Search />
+            </button>
+          )}
         </header>
         {page === 'home' && (
           <>
@@ -837,6 +972,7 @@ export default function App() {
             active={active}
             posts={posts}
             likes={likes}
+            reposts={reposts}
             follows={follows}
             tab={profileTab}
             setTab={setProfileTab}
@@ -850,30 +986,25 @@ export default function App() {
         {page === 'post' &&
           (detailPost ? (
             <>
-              {renderPost(detailPost)}
-              <div
-                style={{ padding: 16, borderBottom: '1px solid var(--border)' }}
-                className="help"
-              >
-                {t('手動設定値と自動シミュレーション値は実際のSNSの反応ではありません。')}{' '}
-                {t('自動増加')}: {t('いいね')} {detailPost.sim.increments.likes} · {t('表示回数')}{' '}
-                {detailPost.sim.increments.views}
-              </div>
+              <PostDetail
+                post={detailPost}
+                accounts={accounts}
+                prefs={prefs}
+                activeId={active?.id ?? ''}
+                likes={likes}
+                reposts={reposts}
+                bookmarks={bookmarks}
+                onAction={handleAction}
+                onToggle={toggle}
+                onProfile={profile}
+              />
               <Composer
                 account={active}
                 prefs={prefs}
                 onSubmit={(b, f, o) => submitPost(b, f, o, { replyToId: detailPost.id })}
                 placeholder={t('返信をポスト')}
               />
-              {posts
-                .filter(
-                  (p) =>
-                    p.replyToId === detailPost.id ||
-                    p.quoteId === detailPost.id ||
-                    (p.threadId === (detailPost.threadId ?? detailPost.id) &&
-                      p.id !== detailPost.id),
-                )
-                .map(renderPost)}
+              {detailReplies.map(renderPost)}
             </>
           ) : (
             <Empty title={t('投稿が見つかりません')} detail={t('削除された可能性があります。')} />
@@ -994,55 +1125,122 @@ export default function App() {
         <Feather />
       </button>
       {drawer && (
-        <div
-          className="overlay"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setDrawer(false);
-          }}
-        >
-          <div className="modal" style={{ width: 280, minHeight: '100dvh', marginRight: 'auto' }}>
-            <button className="icon-button" onClick={() => setDrawer(false)}>
-              ×
-            </button>
-            <Avatar account={active} size={48} />
-            <strong>{active?.name}</strong>
-            <div className="muted">@{active?.handle}</div>
-            {nav.map(({ page: item, label, icon: Icon }) => (
-              <button
-                key={item}
-                className="nav-link"
-                onClick={() => (item === 'profile' ? profile(active?.id ?? '') : go(item))}
-              >
-                <Icon />
-                <span>{t(label)}</span>
-              </button>
-            ))}
-            <button
-              className="menu-item"
-              onClick={() => {
-                setDrawer(false);
-                setModal({ type: 'account' });
-              }}
-            >
-              {t('アカウントを追加')}
-            </button>
-            {accounts.map((a) => (
-              <button
-                className="menu-item"
-                key={a.id}
-                onClick={() => {
-                  setActiveId(a.id);
-                  go('home');
-                }}
-              >
-                {a.name}
-              </button>
-            ))}
-          </div>
+        <div className="drawer-backdrop" onClick={() => setDrawer(false)} role="presentation">
+          <aside
+            className="mobile-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('メニュー')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="drawer-top">
+              <div className="drawer-top-line">
+                <Avatar account={active} size={48} onClick={() => active && profile(active.id)} />
+                <button
+                  className="icon-button"
+                  onClick={() => setDrawerAccounts(!drawerAccounts)}
+                  aria-label={t('アカウントを切り替え')}
+                  aria-expanded={drawerAccounts}
+                >
+                  <ChevronDown />
+                </button>
+              </div>
+              <strong>
+                {active?.name}
+                <BadgeMark account={active} />
+              </strong>
+              <span className="muted">@{active?.handle}</span>
+              <div className="drawer-counts">
+                <span>
+                  <b>
+                    {formatExactCount(
+                      (active?.followingBase ?? 0) +
+                        follows.filter((f) => f.followerId === active?.id).length,
+                      prefs.language,
+                    )}
+                  </b>{' '}
+                  {t('フォロー中')}
+                </span>
+                <span>
+                  <b>
+                    {formatExactCount(
+                      (active?.followersBase ?? 0) +
+                        follows.filter((f) => f.followingId === active?.id).length,
+                      prefs.language,
+                    )}
+                  </b>{' '}
+                  {t('フォロワー')}
+                </span>
+              </div>
+            </div>
+            {drawerAccounts && (
+              <div className="drawer-accounts">
+                {accounts.map((a) => (
+                  <button
+                    key={a.id}
+                    className="drawer-account"
+                    onClick={() => {
+                      setActiveId(a.id);
+                      setDrawer(false);
+                      setDrawerAccounts(false);
+                      go('home');
+                    }}
+                  >
+                    <Avatar account={a} size={40} />
+                    <span className="switcher-label">
+                      <strong>
+                        {a.name}
+                        <BadgeMark account={a} />
+                      </strong>
+                      <small className="muted">@{a.handle}</small>
+                    </span>
+                    {a.id === active?.id && <Check size={18} />}
+                  </button>
+                ))}
+                <button
+                  className="drawer-account"
+                  onClick={() => {
+                    setDrawer(false);
+                    setDrawerAccounts(false);
+                    setModal({ type: 'account' });
+                  }}
+                >
+                  <span className="drawer-plus">
+                    <Plus size={20} />
+                  </span>
+                  {t('アカウントを追加')}
+                </button>
+              </div>
+            )}
+            <nav className="drawer-nav" aria-label={t('モバイルナビゲーション')}>
+              {nav.map(({ page: item, label, icon: Icon }) => (
+                <button
+                  key={item}
+                  className={`drawer-nav-link ${page === item ? 'active' : ''}`}
+                  onClick={() => (item === 'profile' ? profile(active?.id ?? '') : go(item))}
+                >
+                  <Icon />
+                  <span>
+                    {t(
+                      item === 'explore'
+                        ? '検索'
+                        : item === 'settings'
+                          ? '設定とプライバシー'
+                          : label,
+                    )}
+                  </span>
+                </button>
+              ))}
+            </nav>
+          </aside>
         </div>
       )}
       {modal && active && (
-        <Dialog title={t(modalTitle(modal))} onClose={() => setModal(null)}>
+        <Dialog
+          title={t(modalTitle(modal))}
+          onClose={() => setModal(null)}
+          variant={modal.type === 'editProfile' ? 'profile' : undefined}
+        >
           <ModalContent
             modal={modal}
             active={active}
@@ -1278,6 +1476,7 @@ function ProfileView({
   active,
   posts,
   likes,
+  reposts,
   follows,
   tab,
   setTab,
@@ -1290,6 +1489,7 @@ function ProfileView({
   active?: Account;
   posts: Post[];
   likes: { accountId: string; postId: string }[];
+  reposts: { accountId: string; postId: string }[];
   follows: { followerId: string; followingId: string }[];
   tab: string;
   setTab: (v: string) => void;
@@ -1301,28 +1501,34 @@ function ProfileView({
   const language = useUI((state) => state.prefs.language);
   const [followList, setFollowList] = useState<'following' | 'followers' | ''>('');
   const [headerUrl, setHeaderUrl] = useState('');
+  const [viewer, setViewer] = useState<'header' | 'avatar' | ''>('');
   const media = useLiveQuery(
     () => (account.headerMediaId ? db.media.get(account.headerMediaId) : undefined),
     [account.headerMediaId],
   );
   useEffect(() => {
-    if (!media) return;
+    if (!media) {
+      setHeaderUrl('');
+      return;
+    }
     const url = URL.createObjectURL(media.blob);
     setHeaderUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [media]);
   const own = active?.id === account.id;
   const selected = posts.filter((p) =>
-    tab === 'いいね'
-      ? likes.some((l) => l.accountId === account.id && l.postId === p.id)
-      : p.accountId === account.id &&
-        (tab === 'ポスト'
-          ? !p.replyToId
-          : tab === '返信'
-            ? !!p.replyToId
-            : tab === 'メディア'
-              ? p.mediaIds.length > 0
-              : account.pinnedPostId === p.id),
+    tab === 'リポスト'
+      ? reposts.some((r) => r.accountId === account.id && r.postId === p.id)
+      : tab === 'いいね'
+        ? likes.some((l) => l.accountId === account.id && l.postId === p.id)
+        : p.accountId === account.id &&
+          (tab === 'ポスト'
+            ? !p.replyToId
+            : tab === '返信'
+              ? !!p.replyToId
+              : tab === 'メディア'
+                ? p.mediaIds.length > 0
+                : account.pinnedPostId === p.id),
   );
   if (tab === 'ポスト' && account.pinnedPostId)
     selected.sort(
@@ -1330,12 +1536,32 @@ function ProfileView({
     );
   return (
     <>
-      <div className="profile-header">
-        {headerUrl && <img src={headerUrl} alt={t('ヘッダー')} />}
+      <div
+        className="profile-header"
+        style={{ backgroundColor: account.profileColor ?? undefined }}
+      >
+        {headerUrl && (
+          <button
+            className="profile-banner-button"
+            onClick={() => setViewer('header')}
+            aria-label={t('ヘッダー画像を拡大')}
+          >
+            <img
+              src={headerUrl}
+              alt={t('ヘッダー')}
+              style={{
+                objectPosition: `${account.headerCrop?.x ?? 50}% ${account.headerCrop?.y ?? 50}%`,
+                transform: `scale(${account.headerCrop?.zoom ?? 1})`,
+              }}
+            />
+          </button>
+        )}
       </div>
       <div className="profile-info">
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <Avatar account={account} size={76} />
+        <div className="profile-actions">
+          <span className="profile-avatar-wrap">
+            <Avatar account={account} size={130} onClick={() => setViewer('avatar')} />
+          </span>
           <button className="outline" onClick={own ? edit : onFollow}>
             {t(
               own
@@ -1346,41 +1572,61 @@ function ProfileView({
             )}
           </button>
         </div>
-        <h2 style={{ fontSize: '1.3rem', fontWeight: 700, margin: '10px 0 0' }}>
+        <h2 className="profile-name">
           {account.name}
           <BadgeMark account={account} />
         </h2>
         <div className="muted">@{account.handle}</div>
-        <p>{account.bio}</p>
-        <div className="muted">
-          {account.location}{' '}
+        {account.bio && <p className="profile-bio">{account.bio}</p>}
+        <div className="profile-meta">
+          {account.category && (
+            <span>
+              <BriefcaseBusiness size={16} />
+              {account.category}
+            </span>
+          )}
+          {account.location && (
+            <span>
+              <MapPin size={16} />
+              {account.location}
+            </span>
+          )}
           {safeUrl(account.website) && (
             <a href={safeUrl(account.website)} target="_blank" rel="noopener noreferrer">
+              <LinkIcon size={16} />
               {account.website}
             </a>
           )}
+          {account.birthday && (
+            <span>
+              <Cake size={16} />
+              {t('誕生日')} {account.birthday}
+            </span>
+          )}
+          <span>
+            <CalendarDays size={16} />
+            {t('登録日')}{' '}
+            {new Date(account.createdAt).toLocaleDateString(language === 'ja' ? 'ja-JP' : 'en-US')}
+          </span>
         </div>
-        <div className="muted" style={{ marginTop: 8 }}>
-          {t('登録日')}{' '}
-          {new Date(account.createdAt).toLocaleDateString(language === 'ja' ? 'ja-JP' : 'en-US')}
-        </div>
-        {account.birthday && (
-          <div className="muted">
-            {t('誕生日')} {account.birthday}
-          </div>
-        )}
-        <div style={{ display: 'flex', gap: 20, marginTop: 12 }}>
+        <div className="profile-follow-counts">
           <button onClick={() => setFollowList('following')}>
             <strong>
-              {(account.followingBase ?? 0) +
-                follows.filter((f) => f.followerId === account.id).length}
+              {formatExactCount(
+                (account.followingBase ?? 0) +
+                  follows.filter((f) => f.followerId === account.id).length,
+                language,
+              )}
             </strong>{' '}
             {t('フォロー中')}
           </button>
           <button onClick={() => setFollowList('followers')}>
             <strong>
-              {(account.followersBase ?? 0) +
-                follows.filter((f) => f.followingId === account.id).length}
+              {formatExactCount(
+                (account.followersBase ?? 0) +
+                  follows.filter((f) => f.followingId === account.id).length,
+                language,
+              )}
             </strong>{' '}
             {t('フォロワー')}
           </button>
@@ -1415,7 +1661,7 @@ function ProfileView({
         </div>
       )}
       <div className="tabs profile-tabs">
-        {['ポスト', '返信', 'ハイライト', 'メディア', 'いいね'].map((tabLabel) => (
+        {['ポスト', '返信', 'リポスト', 'メディア', 'いいね', 'ハイライト'].map((tabLabel) => (
           <button
             key={tabLabel}
             className={`tab ${tab === tabLabel ? 'selected' : ''}`}
@@ -1470,6 +1716,12 @@ function ProfileView({
               ) : null;
             })}
         </Dialog>
+      )}
+      {viewer && (viewer === 'header' ? account.headerMediaId : account.avatarMediaId) && (
+        <ImageViewer
+          ids={[viewer === 'header' ? account.headerMediaId! : account.avatarMediaId!]}
+          onClose={() => setViewer('')}
+        />
       )}
     </>
   );

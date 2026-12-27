@@ -1,11 +1,12 @@
 import { db } from './db';
+import { makeRules } from './simulation-rules';
+export { makeRules } from './simulation-rules';
 import {
   type AppPrefs,
   type Counts,
   type Metric,
   type Post,
   type SimMode,
-  type SimRule,
   type SimRules,
   type SimState,
   type Trend,
@@ -22,46 +23,16 @@ const weight: Record<Trend, number> = {
   viral: 7,
   late: 1.7,
 };
-const modeFactor: Record<SimMode, number> = {
-  off: 0,
-  slow: 0.4,
-  normal: 1,
-  fast: 2.5,
-  buzz: 6,
-  random: 1,
-  custom: 1,
-};
-const baseRule: Record<Metric, [number, number, number, number]> = {
-  views: [8, 28, 12, 110],
-  likes: [30, 100, 1, 18],
-  replies: [100, 240, 0, 4],
-  reposts: [75, 180, 0, 7],
-  quotes: [130, 280, 0, 3],
-  bookmarks: [65, 170, 0, 9],
-};
-export function makeRules(mode: SimMode): SimRules {
-  return Object.fromEntries(
-    metrics.map((metric) => {
-      const [min, max, minTarget, maxTarget] = baseRule[metric];
-      const factor = Math.max(modeFactor[mode], 0.1);
-      return [
-        metric,
-        {
-          enabled: mode !== 'off',
-          minInterval: Math.max(1, Math.round(min / factor)),
-          maxInterval: Math.max(2, Math.round(max / factor)),
-          minTarget: Math.round(minTarget * factor),
-          maxTarget: Math.round(maxTarget * factor),
-          duration: 1440,
-          delay: metric === 'views' ? 3 : 15,
-        } satisfies SimRule,
-      ];
-    }),
-  ) as SimRules;
-}
 export function validateRules(rules: SimRules): string | null {
   for (const metric of metrics) {
     const rule = rules[metric];
+    if (
+      !rule ||
+      Object.values(rule).some(
+        (value) => typeof value === 'number' && (!Number.isFinite(value) || value < 0),
+      )
+    )
+      return `${metric}: 0以上の数値を入力してください。`;
     if (rule.minInterval > rule.maxInterval) return `${metric}: 最小間隔が最大間隔を超えています。`;
     if (rule.minTarget > rule.maxTarget) return `${metric}: 最小到達数が最大到達数を超えています。`;
     if (rule.duration < rule.delay) return `${metric}: 待機時間が継続時間を超えています。`;
@@ -87,6 +58,7 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
       ? (['slow', 'normal', 'fast', 'buzz'] as const)[Math.floor(Math.random() * 4)]
       : mode;
   const sim: SimState = {
+    unit: 'seconds',
     enabled: mode !== 'off',
     mode,
     status: mode === 'off' ? 'stopped' : 'running',
@@ -119,15 +91,17 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
     sim.targets[metric] = rule.enabled
       ? Math.max(0, Math.round((rule.minTarget + roll(sim) * targetRange) * weight[sim.trend]))
       : 0;
+    if (mode === 'fast' && metric === 'views') sim.targets.views = Math.max(4, sim.targets.views);
     sim.speeds[metric] =
       rule.minInterval + roll(sim) * Math.max(0, rule.maxInterval - rule.minInterval);
-    sim.nextAt[metric] = time + (rule.delay + sim.speeds[metric] * (0.5 + roll(sim))) * 60000;
+    sim.nextAt[metric] = time + (rule.delay + sim.speeds[metric] * (0.5 + roll(sim))) * 1000;
   }
   return sim;
 }
 function nextInterval(sim: SimState, metric: Metric, at: number): number {
   const rule = sim.rules[metric];
-  const age = Math.max(0, at - sim.startedAt) / 60000;
+  const multiplier = sim.unit === 'seconds' ? 1000 : 60000;
+  const age = Math.max(0, at - sim.startedAt) / multiplier;
   const progress = Math.min(1, age / Math.max(1, rule.duration));
   // A rising start, a peak, and a taper. Some cycles pause before growing again.
   const curve = progress < 0.2 ? 1.35 - progress * 2 : 0.95 + Math.pow(progress, 2) * 4;
@@ -139,7 +113,7 @@ function nextInterval(sim: SimState, metric: Metric, at: number): number {
       curve *
       lull *
       late *
-      60000,
+      multiplier,
   );
 }
 export function advanceSimulation(
@@ -150,6 +124,7 @@ export function advanceSimulation(
 ): Post | null {
   const sim = structuredClone(post.sim);
   if (!sim.enabled || sim.status !== 'running') return null;
+  const multiplier = sim.unit === 'seconds' ? 1000 : 60000;
   let changed = false;
   const totalSteps = catchUp === 'immediate' ? Math.min(100, maxSteps) : 1;
   for (let step = 0; step < totalSteps; step++) {
@@ -158,7 +133,7 @@ export function advanceSimulation(
         sim.rules[metric].enabled &&
         sim.increments[metric] < sim.targets[metric] &&
         (sim.nextAt[metric] ?? Infinity) <=
-          Math.min(time, sim.startedAt + sim.rules[metric].duration * 60000),
+          Math.min(time, sim.startedAt + sim.rules[metric].duration * multiplier),
     );
     if (!due.length) break;
     due.sort((a, b) => (sim.nextAt[a] ?? 0) - (sim.nextAt[b] ?? 0));
@@ -207,9 +182,12 @@ export async function runSimulationTick(prefs: AppPrefs) {
           metrics.every(
             (metric) =>
               post.sim.increments[metric] >= post.sim.targets[metric] ||
-              (time > post.sim.startedAt + post.sim.rules[metric].duration * 60000 &&
+              (time >
+                post.sim.startedAt +
+                  post.sim.rules[metric].duration * (post.sim.unit === 'seconds' ? 1000 : 60000) &&
                 (post.sim.nextAt[metric] ?? Infinity) >
-                  post.sim.startedAt + post.sim.rules[metric].duration * 60000),
+                  post.sim.startedAt +
+                    post.sim.rules[metric].duration * (post.sim.unit === 'seconds' ? 1000 : 60000)),
           )
         )
           await db.posts.update(post.id, { 'sim.status': 'stopped' });

@@ -1,0 +1,63 @@
+import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
+import { expect, it } from 'vitest';
+import { XmemoDB } from './db';
+import { makeRules } from './simulation-rules';
+import { zeroCounts } from './model';
+
+it('upgrades version 4 records without resetting accounts, targets or increments', async () => {
+  const name = `xmemo-migration-${crypto.randomUUID()}`;
+  const legacy = new Dexie(name);
+  legacy.version(4).stores({
+    accounts: 'id, &handle, createdAt',
+    posts:
+      'id, accountId, createdAt, scheduledAt, replyToId, quoteId, threadId, archived, sim.status',
+  });
+  await legacy.open();
+  const rules = makeRules('normal');
+  rules.views.minInterval = 2;
+  await legacy
+    .table('accounts')
+    .add({ id: 'a', handle: 'legacy', name: 'Legacy', createdAt: 1000, simRules: rules });
+  const sim = {
+    enabled: true,
+    mode: 'fast',
+    status: 'running',
+    startedAt: Date.now() - 5000,
+    updatedAt: Date.now() - 5000,
+    nextAt: { views: Date.now() + 600000 },
+    increments: { ...zeroCounts(), views: 2 },
+    targets: { ...zeroCounts(), views: 10 },
+    speeds: zeroCounts(),
+    trend: 'average',
+    seed: 123,
+    rules: makeRules('fast'),
+  };
+  await legacy
+    .table('posts')
+    .add({
+      id: 'p',
+      accountId: 'a',
+      body: 'Keep',
+      createdAt: 1000,
+      updatedAt: 1000,
+      mediaIds: [],
+      base: zeroCounts(),
+      sim,
+    });
+  legacy.close();
+  const upgraded = new XmemoDB(name);
+  try {
+    await upgraded.open();
+    expect((await upgraded.accounts.get('a'))?.handle).toBe('legacy');
+    expect((await upgraded.accounts.get('a'))?.simRules?.views.minInterval).toBe(120);
+    const post = await upgraded.posts.get('p');
+    expect(post?.body).toBe('Keep');
+    expect(post?.sim.unit).toBe('seconds');
+    expect(post?.sim.increments.views).toBe(2);
+    expect(post?.sim.targets.views).toBe(10);
+    expect(post!.sim.nextAt.views! - Date.now()).toBeLessThan(5000);
+  } finally {
+    await upgraded.delete();
+  }
+});

@@ -11,12 +11,12 @@ const metricLabels: Record<Metric, string> = {
   views: '表示回数',
 };
 const fieldLabels = {
-  minInterval: '最小増加間隔（分）',
-  maxInterval: '最大増加間隔（分）',
+  minInterval: '最小増加間隔（秒）',
+  maxInterval: '最大増加間隔（秒）',
   minTarget: '最終到達数の最小値',
   maxTarget: '最終到達数の最大値',
-  duration: '増加継続時間（分）',
-  delay: '開始までの待機時間（分）',
+  duration: '増加継続時間（秒）',
+  delay: '開始までの待機時間（秒）',
 } as const;
 
 export function SimRulesEditor({

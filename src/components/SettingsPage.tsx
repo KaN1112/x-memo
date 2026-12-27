@@ -7,18 +7,19 @@ import { type Account, type Post, type Reminder, type SimMode, id } from '@/lib/
 import { makeRules, validateRules } from '@/lib/simulation';
 import { useUI } from '@/lib/store';
 import { useT } from '@/lib/i18n';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 import type { Modal } from './App';
 import { SimRulesEditor } from './SimRulesEditor';
 const sections = [
   'アカウント',
   'プロフィール',
-  '表示',
-  'アクセシビリティ',
-  '言語',
+  'プライバシーと安全',
   '通知',
-  'プライバシー',
+  'アクセシビリティ、表示、言語',
   'メモ設定',
   'エンゲージメントシミュレーション',
+  'Discord連携',
+  'クラウド同期',
   'データ管理',
   'ストレージ',
   'Xmemoについて',
@@ -43,6 +44,7 @@ export function SettingsPage({
   const t = useT();
   const { prefs, setPrefs, setActiveId } = useUI();
   const [section, setSection] = useState(sections[0]),
+    [detailOpen, setDetailOpen] = useState(false),
     [storage, setStorage] = useState<{ usage?: number; quota?: number }>({}),
     [importMode, setImportMode] = useState<'replace' | 'merge'>('merge'),
     [trendName, setTrendName] = useState(''),
@@ -68,468 +70,503 @@ export function SettingsPage({
     </div>
   );
   return (
-    <>
-      <div className="tabs" style={{ flexWrap: 'wrap' }}>
+    <div className={`settings-shell ${detailOpen ? 'mobile-open' : ''}`}>
+      <nav className="settings-nav" aria-label={t('設定カテゴリ')}>
+        <h2>{t('設定とプライバシー')}</h2>
         {sections.map((s) => (
           <button
             key={s}
-            className={`tab ${section === s ? 'selected' : ''}`}
-            onClick={() => setSection(s)}
+            className={`settings-category ${section === s ? 'selected' : ''}`}
+            onClick={() => {
+              setSection(s);
+              setDetailOpen(true);
+            }}
           >
-            {t(s)}
+            <span>{t(s)}</span>
+            <ChevronRight size={19} aria-hidden="true" />
           </button>
         ))}
-      </div>
-      {section === 'アカウント' && (
-        <>
-          {row(
-            '現在のアカウント',
-            `@${active.handle}`,
-            <button className="outline" onClick={() => openModal({ type: 'account' })}>
-              {t('追加')}
-            </button>,
-          )}
-          {accounts.map((a) =>
-            row(
-              a.name,
-              `@${a.handle}`,
-              <button className="outline" onClick={() => setActiveId(a.id)}>
-                {t(a.id === active.id ? '使用中' : '切り替え')}
+      </nav>
+      <div className="settings-content">
+        <div className="settings-detail-header">
+          <button
+            className="icon-button settings-back"
+            onClick={() => setDetailOpen(false)}
+            aria-label={t('戻る')}
+          >
+            <ArrowLeft />
+          </button>
+          <strong>{t(section)}</strong>
+        </div>
+        {section === 'アカウント' && (
+          <>
+            {row(
+              '現在のアカウント',
+              `@${active.handle}`,
+              <button className="outline" onClick={() => openModal({ type: 'account' })}>
+                {t('追加')}
               </button>,
-            ),
+            )}
+            {accounts.map((a) =>
+              row(
+                a.name,
+                `@${a.handle}`,
+                <button className="outline" onClick={() => setActiveId(a.id)}>
+                  {t(a.id === active.id ? '使用中' : '切り替え')}
+                </button>,
+              ),
+            )}
+            {row(
+              'アカウント削除',
+              'このアカウントの投稿、メディア、DM、操作履歴、リストを削除します。',
+              <button
+                className="outline"
+                style={{ color: '#f4212e' }}
+                onClick={() => {
+                  if (confirm(t('アカウントと関連データを削除します。続行しますか？'))) {
+                    import('@/lib/actions').then(async ({ deleteAccount }) => {
+                      await deleteAccount(active.id);
+                      setActiveId(accounts.find((a) => a.id !== active.id)?.id ?? '');
+                      alert('削除しました');
+                    });
+                  }
+                }}
+              >
+                {t('削除')}
+              </button>,
+            )}
+          </>
+        )}
+        {section === 'プロフィール' && (
+          <>
+            {row(
+              'プロフィール',
+              '表示名、画像、自己紹介、バッジ、形状',
+              <button className="outline" onClick={() => openModal({ type: 'editProfile' })}>
+                {t('編集')}
+              </button>,
+            )}
+            <p className="help" style={{ padding: 16 }}>
+              {t('バッジはローカル設定の装飾で、本人確認や企業認証を意味しません。')}
+            </p>
+          </>
+        )}
+        {section === 'アクセシビリティ、表示、言語' && (
+          <>
+            {row(
+              'テーマ',
+              '背景と文字の配色',
+              <select
+                value={prefs.theme}
+                onChange={(e) => setPrefs({ theme: e.target.value as typeof prefs.theme })}
+              >
+                <option value="light">{t('デフォルト')}</option>
+                <option value="dim">{t('ダークブルー')}</option>
+                <option value="black">{t('ブラック')}</option>
+              </select>,
+            )}
+            {row(
+              'システムテーマと同期',
+              'OSの外観設定に合わせます。',
+              <input
+                type="checkbox"
+                checked={prefs.syncSystem}
+                onChange={(e) => setPrefs({ syncSystem: e.target.checked })}
+              />,
+            )}
+            <div className="setting-row">
+              <div>
+                <strong>{t('アクセントカラー')}</strong>
+                <div className="help">{t('ボタンと選択状態に使用')}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                {['#1d9bf0', '#ffd400', '#f91880', '#7856ff', '#ff7a00', '#00ba7c'].map((c) => (
+                  <button
+                    key={c}
+                    aria-label={c}
+                    onClick={() => setPrefs({ accent: c })}
+                    style={{
+                      width: 27,
+                      height: 27,
+                      background: c,
+                      border: prefs.accent === c ? '3px solid var(--text)' : '0',
+                      borderRadius: '50%',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+            {row(
+              'フォントサイズ',
+              '文字の大きさ',
+              <input
+                type="range"
+                min="0.8"
+                max="1.25"
+                step="0.05"
+                value={prefs.fontScale}
+                onChange={(e) => setPrefs({ fontScale: +e.target.value })}
+              />,
+            )}
+          </>
+        )}
+        {section === 'アクセシビリティ、表示、言語' && (
+          <p className="help" style={{ padding: 16 }}>
+            {t(
+              'キーボード操作とフォーカス表示に対応しています。動きを減らす設定はOSのReduced Motionに従います。色と文字サイズは表示設定から変更できます。',
+            )}
+          </p>
+        )}
+        {section === 'アクセシビリティ、表示、言語' &&
+          row(
+            '表示言語',
+            '日本語 / English',
+            <select
+              value={prefs.language}
+              onChange={(e) => setPrefs({ language: e.target.value as typeof prefs.language })}
+            >
+              <option value="ja">{t('日本語')}</option>
+              <option value="en">English</option>
+            </select>,
           )}
-          {row(
-            'アカウント削除',
-            'このアカウントの投稿、メディア、DM、操作履歴、リストを削除します。',
+        {section === '通知' && (
+          <>
+            <p className="help" style={{ padding: 16 }}>
+              {t(
+                '通知はローカルアカウント間の操作で生成されます。外部へのプッシュ通知は送信しません。',
+              )}
+            </p>
+            {row(
+              '未発火のリマインダー',
+              `${reminders.filter((r) => r.accountId === active.id && !r.fired).length} ${t('件')}`,
+              <span />,
+            )}
+          </>
+        )}
+        {section === 'プライバシーと安全' && (
+          <>
+            <p className="help" style={{ padding: 16 }}>
+              {t(
+                'ユーザーデータはブラウザ内に保存され、Xや外部サーバーには送信されません。同じブラウザを使う人はローカルアカウントを切り替えられます。',
+              )}
+            </p>
+            {row(
+              'ミュート中',
+              `${active.mutedIds.length} ${t('アカウント')}`,
+              <button
+                className="outline"
+                onClick={() => {
+                  db.accounts.update(active.id, { mutedIds: [] });
+                  alert('解除しました');
+                }}
+              >
+                {t('すべて解除')}
+              </button>,
+            )}
+            {row(
+              'ブロック中',
+              `${active.blockedIds.length} ${t('アカウント')}`,
+              <button
+                className="outline"
+                onClick={() => {
+                  db.accounts.update(active.id, { blockedIds: [] });
+                  alert('解除しました');
+                }}
+              >
+                {t('すべて解除')}
+              </button>,
+            )}
+          </>
+        )}
+        {section === 'メモ設定' && (
+          <>
+            {row(
+              '投稿文字数',
+              `${prefs.maxPostLength} ${t('文字')}`,
+              <select
+                value={prefs.maxPostLength}
+                onChange={(e) => setPrefs({ maxPostLength: +e.target.value })}
+              >
+                <option value="280">280</option>
+                <option value="1000">1,000</option>
+                <option value="10000">10,000</option>
+                <option value="999999">{t('制限なし')}</option>
+              </select>,
+            )}
+            {row(
+              '自分の投稿',
+              `${posts.filter((p) => p.accountId === active.id).length} ${t('件')}`,
+              <button className="outline" onClick={() => exportNotes(active.id, 'md')}>
+                {t('Markdown出力')}
+              </button>,
+            )}
+          </>
+        )}
+        {section === 'エンゲージメントシミュレーション' && (
+          <>
+            <p className="help" style={{ padding: 16 }}>
+              {t(
+                '表示される自動増加数はローカルのシミュレーションです。実際のX上の反応や外部ユーザーの操作ではありません。投稿ごとの設定は投稿メニューから変更できます。',
+              )}
+            </p>
+            {row(
+              '新規投稿の初期モード',
+              '投稿作成時に目標値と反応傾向を決定します。',
+              <select
+                value={prefs.simMode}
+                onChange={(e) => setPrefs({ simMode: e.target.value as SimMode })}
+              >
+                {simModes.map((m, i) => (
+                  <option key={m} value={m}>
+                    {t(simNames[i])}
+                  </option>
+                ))}
+              </select>,
+            )}
+            {row(
+              'このアカウントのモード',
+              '新しい投稿に適用します。',
+              <select
+                value={active.simMode ?? prefs.simMode}
+                onChange={(e) =>
+                  db.accounts.update(active.id, { simMode: e.target.value as SimMode })
+                }
+              >
+                {simModes.map((m, i) => (
+                  <option key={m} value={m}>
+                    {t(simNames[i])}
+                  </option>
+                ))}
+              </select>,
+            )}
+            {prefs.simMode === 'custom' && (
+              <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
+                <strong>{t('共通カスタム設定')}</strong>
+                <p className="help">{t('アカウント固有の設定がない新規投稿に使います。')}</p>
+                <SimRulesEditor idPrefix="global" rules={globalRules} onChange={setGlobalRules} />
+                <button
+                  className="primary"
+                  style={{ marginTop: 12 }}
+                  onClick={() => {
+                    const error = validateRules(globalRules);
+                    if (error) {
+                      alert(error);
+                      return;
+                    }
+                    setPrefs({ customRules: globalRules });
+                    alert('保存しました');
+                  }}
+                >
+                  {t('共通設定を保存')}
+                </button>
+              </div>
+            )}
+            {active.simMode === 'custom' && (
+              <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
+                <strong>{t('このアカウントのカスタム設定')}</strong>
+                <SimRulesEditor
+                  idPrefix="account"
+                  rules={accountRules}
+                  onChange={setAccountRules}
+                />
+                <button
+                  className="primary"
+                  style={{ marginTop: 12 }}
+                  onClick={async () => {
+                    const error = validateRules(accountRules);
+                    if (error) {
+                      alert(error);
+                      return;
+                    }
+                    await db.accounts.update(active.id, { simRules: accountRules });
+                    alert('保存しました');
+                  }}
+                >
+                  {t('アカウント設定を保存')}
+                </button>
+              </div>
+            )}
+            {row(
+              'アプリ停止中の経過時間',
+              'バックグラウンド処理は行いません。',
+              <select
+                value={prefs.catchUp}
+                onChange={(e) => setPrefs({ catchUp: e.target.value as typeof prefs.catchUp })}
+              >
+                <option value="immediate">{t('経過分を即時反映')}</option>
+                <option value="gradual">{t('経過分を段階的に反映')}</option>
+                <option value="foreground">{t('アプリ起動中のみ増加')}</option>
+              </select>,
+            )}
+          </>
+        )}
+        {section === 'Discord連携' && (
+          <p className="help settings-note">
+            {t('このローカル版にはDiscord認証が実装されていません。')}
+          </p>
+        )}
+        {section === 'クラウド同期' && (
+          <p className="help settings-note">
+            {t(
+              'このローカル版にはクラウド同期が実装されていません。データの移行にはZIPバックアップを利用してください。',
+            )}
+          </p>
+        )}
+        {section === 'データ管理' && (
+          <div style={{ padding: 16 }}>
+            <p className="help">
+              {t('ZIPにJSONとメディアファイルを含めます。保存先は端末のダウンロードフォルダです。')}
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                className="outline"
+                onClick={async () =>
+                  downloadBlob(
+                    await exportBackup(),
+                    `xmemo-backup-${new Date().toISOString().slice(0, 10)}.zip`,
+                  )
+                }
+              >
+                {t('全データをエクスポート')}
+              </button>
+              <button
+                className="outline"
+                onClick={async () =>
+                  downloadBlob(await exportBackup(active.id), `xmemo-${active.handle}.zip`)
+                }
+              >
+                {t('アカウントをエクスポート')}
+              </button>
+              <button className="outline" onClick={() => exportNotes(active.id, 'md')}>
+                {t('Markdown出力')}
+              </button>
+              <button className="outline" onClick={() => exportNotes(active.id, 'txt')}>
+                {t('テキスト出力')}
+              </button>
+            </div>
+            <div className="field">
+              <label>{t('インポート方法')}</label>
+              <select
+                value={importMode}
+                onChange={(e) => setImportMode(e.target.value as typeof importMode)}
+              >
+                <option value="merge">{t('マージ（IDを再割り当て）')}</option>
+                <option value="replace">{t('上書き（既存データを削除）')}</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>{t('ZIPバックアップをインポート')}</label>
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (
+                    importMode === 'replace' &&
+                    !confirm(t('既存データをすべて上書きします。続行しますか？'))
+                  )
+                    return;
+                  try {
+                    await importBackup(file, importMode);
+                    alert('インポートしました。画面を更新します。');
+                    location.reload();
+                  } catch (error) {
+                    alert(`インポート失敗: ${String(error)}`);
+                  }
+                }}
+              />
+            </div>
+            <div style={{ margin: '18px 0' }}>
+              <button
+                className="outline"
+                onClick={async () => {
+                  const demo = await createAccount({
+                    name: 'デモアカウント',
+                    handle: `demo_${Date.now().toString().slice(-8)}`,
+                  });
+                  await createPost(demo.id, 'Xmemoのデモ投稿です。 #xmemo', prefs);
+                  alert('デモデータを追加しました');
+                }}
+              >
+                {t('デモデータを追加')}
+              </button>
+              <p className="help">{t('任意で追加できます。初期状態は空です。')}</p>
+            </div>
             <button
               className="outline"
               style={{ color: '#f4212e' }}
-              onClick={() => {
-                if (confirm(t('アカウントと関連データを削除します。続行しますか？'))) {
-                  import('@/lib/actions').then(async ({ deleteAccount }) => {
-                    await deleteAccount(active.id);
-                    setActiveId(accounts.find((a) => a.id !== active.id)?.id ?? '');
-                    alert('削除しました');
-                  });
-                }
-              }}
+              onClick={() => openModal({ type: 'confirmClear' })}
             >
-              {t('削除')}
-            </button>,
-          )}
-        </>
-      )}
-      {section === 'プロフィール' && (
-        <>
-          {row(
-            'プロフィール',
-            '表示名、画像、自己紹介、バッジ、形状',
-            <button className="outline" onClick={() => openModal({ type: 'editProfile' })}>
-              {t('編集')}
-            </button>,
-          )}
-          <p className="help" style={{ padding: 16 }}>
-            {t('バッジはローカル設定の装飾で、本人確認や企業認証を意味しません。')}
-          </p>
-        </>
-      )}
-      {section === '表示' && (
-        <>
-          {row(
-            'テーマ',
-            '背景と文字の配色',
-            <select
-              value={prefs.theme}
-              onChange={(e) => setPrefs({ theme: e.target.value as typeof prefs.theme })}
-            >
-              <option value="light">{t('デフォルト')}</option>
-              <option value="dim">{t('ダークブルー')}</option>
-              <option value="black">{t('ブラック')}</option>
-            </select>,
-          )}
-          {row(
-            'システムテーマと同期',
-            'OSの外観設定に合わせます。',
-            <input
-              type="checkbox"
-              checked={prefs.syncSystem}
-              onChange={(e) => setPrefs({ syncSystem: e.target.checked })}
-            />,
-          )}
-          <div className="setting-row">
-            <div>
-              <strong>{t('アクセントカラー')}</strong>
-              <div className="help">{t('ボタンと選択状態に使用')}</div>
-            </div>
-            <div style={{ display: 'flex', gap: 5 }}>
-              {['#1d9bf0', '#ffd400', '#f91880', '#7856ff', '#ff7a00', '#00ba7c'].map((c) => (
-                <button
-                  key={c}
-                  aria-label={c}
-                  onClick={() => setPrefs({ accent: c })}
-                  style={{
-                    width: 27,
-                    height: 27,
-                    background: c,
-                    border: prefs.accent === c ? '3px solid var(--text)' : '0',
-                    borderRadius: '50%',
-                  }}
-                />
-              ))}
-            </div>
+              {t('全データを削除')}
+            </button>
           </div>
-          {row(
-            'フォントサイズ',
-            '文字の大きさ',
-            <input
-              type="range"
-              min="0.8"
-              max="1.25"
-              step="0.05"
-              value={prefs.fontScale}
-              onChange={(e) => setPrefs({ fontScale: +e.target.value })}
-            />,
-          )}
-        </>
-      )}
-      {section === 'アクセシビリティ' && (
-        <p className="help" style={{ padding: 16 }}>
-          {t(
-            'キーボード操作とフォーカス表示に対応しています。動きを減らす設定はOSのReduced Motionに従います。色と文字サイズは表示設定から変更できます。',
-          )}
-        </p>
-      )}
-      {section === '言語' &&
-        row(
-          '表示言語',
-          '日本語 / English',
-          <select
-            value={prefs.language}
-            onChange={(e) => setPrefs({ language: e.target.value as typeof prefs.language })}
-          >
-            <option value="ja">{t('日本語')}</option>
-            <option value="en">English</option>
-          </select>,
         )}
-      {section === '通知' && (
-        <>
-          <p className="help" style={{ padding: 16 }}>
-            {t(
-              '通知はローカルアカウント間の操作で生成されます。外部へのプッシュ通知は送信しません。',
-            )}
-          </p>
-          {row(
-            '未発火のリマインダー',
-            `${reminders.filter((r) => r.accountId === active.id && !r.fired).length} ${t('件')}`,
-            <span />,
-          )}
-        </>
-      )}
-      {section === 'プライバシー' && (
-        <>
-          <p className="help" style={{ padding: 16 }}>
-            {t(
-              'ユーザーデータはブラウザ内に保存され、Xや外部サーバーには送信されません。同じブラウザを使う人はローカルアカウントを切り替えられます。',
-            )}
-          </p>
-          {row(
-            'ミュート中',
-            `${active.mutedIds.length} ${t('アカウント')}`,
-            <button
-              className="outline"
-              onClick={() => {
-                db.accounts.update(active.id, { mutedIds: [] });
-                alert('解除しました');
-              }}
-            >
-              {t('すべて解除')}
-            </button>,
-          )}
-          {row(
-            'ブロック中',
-            `${active.blockedIds.length} ${t('アカウント')}`,
-            <button
-              className="outline"
-              onClick={() => {
-                db.accounts.update(active.id, { blockedIds: [] });
-                alert('解除しました');
-              }}
-            >
-              {t('すべて解除')}
-            </button>,
-          )}
-        </>
-      )}
-      {section === 'メモ設定' && (
-        <>
-          {row(
-            '投稿文字数',
-            `${prefs.maxPostLength} ${t('文字')}`,
-            <select
-              value={prefs.maxPostLength}
-              onChange={(e) => setPrefs({ maxPostLength: +e.target.value })}
-            >
-              <option value="280">280</option>
-              <option value="1000">1,000</option>
-              <option value="10000">10,000</option>
-              <option value="999999">{t('制限なし')}</option>
-            </select>,
-          )}
-          {row(
-            '自分の投稿',
-            `${posts.filter((p) => p.accountId === active.id).length} ${t('件')}`,
-            <button className="outline" onClick={() => exportNotes(active.id, 'md')}>
-              {t('Markdown出力')}
-            </button>,
-          )}
-        </>
-      )}
-      {section === 'エンゲージメントシミュレーション' && (
-        <>
-          <p className="help" style={{ padding: 16 }}>
-            {t(
-              '表示される自動増加数はローカルのシミュレーションです。実際のX上の反応や外部ユーザーの操作ではありません。投稿ごとの設定は投稿メニューから変更できます。',
-            )}
-          </p>
-          {row(
-            '新規投稿の初期モード',
-            '投稿作成時に目標値と反応傾向を決定します。',
-            <select
-              value={prefs.simMode}
-              onChange={(e) => setPrefs({ simMode: e.target.value as SimMode })}
-            >
-              {simModes.map((m, i) => (
-                <option key={m} value={m}>
-                  {t(simNames[i])}
-                </option>
-              ))}
-            </select>,
-          )}
-          {row(
-            'このアカウントのモード',
-            '新しい投稿に適用します。',
-            <select
-              value={active.simMode ?? prefs.simMode}
-              onChange={(e) =>
-                db.accounts.update(active.id, { simMode: e.target.value as SimMode })
-              }
-            >
-              {simModes.map((m, i) => (
-                <option key={m} value={m}>
-                  {t(simNames[i])}
-                </option>
-              ))}
-            </select>,
-          )}
-          {prefs.simMode === 'custom' && (
-            <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
-              <strong>{t('共通カスタム設定')}</strong>
-              <p className="help">{t('アカウント固有の設定がない新規投稿に使います。')}</p>
-              <SimRulesEditor idPrefix="global" rules={globalRules} onChange={setGlobalRules} />
-              <button
-                className="primary"
-                style={{ marginTop: 12 }}
-                onClick={() => {
-                  const error = validateRules(globalRules);
-                  if (error) {
-                    alert(error);
-                    return;
-                  }
-                  setPrefs({ customRules: globalRules });
-                  alert('保存しました');
-                }}
-              >
-                {t('共通設定を保存')}
-              </button>
+        {section === 'ストレージ' && (
+          <div style={{ padding: 16 }}>
+            <strong>
+              {t('使用量')}:{' '}
+              {storage.usage
+                ? `${(storage.usage / 1024 / 1024).toFixed(1)} MB`
+                : t('取得できません')}
+            </strong>
+            <div className="help">
+              {t('推定容量')}:{' '}
+              {storage.quota ? `${(storage.quota / 1024 / 1024).toFixed(0)} MB` : t('不明')}
             </div>
-          )}
-          {active.simMode === 'custom' && (
-            <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
-              <strong>{t('このアカウントのカスタム設定')}</strong>
-              <SimRulesEditor idPrefix="account" rules={accountRules} onChange={setAccountRules} />
-              <button
-                className="primary"
-                style={{ marginTop: 12 }}
-                onClick={async () => {
-                  const error = validateRules(accountRules);
-                  if (error) {
-                    alert(error);
-                    return;
-                  }
-                  await db.accounts.update(active.id, { simRules: accountRules });
-                  alert('保存しました');
-                }}
-              >
-                {t('アカウント設定を保存')}
-              </button>
+            <p className="help">
+              {t(
+                '容量はブラウザのストレージ見積もりです。保存容量が不足した場合はメディアを整理するか、バックアップを作成してください。',
+              )}
+            </p>
+          </div>
+        )}
+        {section === 'Xmemoについて' && (
+          <div style={{ padding: 16, lineHeight: 1.6 }}>
+            <h2 style={{ fontSize: '1.4rem', fontWeight: 700 }}>Xmemo</h2>
+            <p>
+              {t(
+                '非公式のローカルSNSシミュレーション・メモアプリです。Xとは提携していません。X APIは使用しません。',
+              )}
+            </p>
+            <p>
+              {t(
+                'すべてのローカルアカウントは同じブラウザ内で切り替え可能です。バッジは装飾です。ブラウザデータを消すと投稿やメッセージが消えるため、バックアップを保存してください。',
+              )}
+            </p>
+            <div className="field">
+              <label>{t('手動トレンド名')}</label>
+              <input value={trendName} onChange={(e) => setTrendName(e.target.value)} />
             </div>
-          )}
-          {row(
-            'アプリ停止中の経過時間',
-            'バックグラウンド処理は行いません。',
-            <select
-              value={prefs.catchUp}
-              onChange={(e) => setPrefs({ catchUp: e.target.value as typeof prefs.catchUp })}
-            >
-              <option value="immediate">{t('経過分を即時反映')}</option>
-              <option value="gradual">{t('経過分を段階的に反映')}</option>
-              <option value="foreground">{t('アプリ起動中のみ増加')}</option>
-            </select>,
-          )}
-        </>
-      )}
-      {section === 'データ管理' && (
-        <div style={{ padding: 16 }}>
-          <p className="help">
-            {t('ZIPにJSONとメディアファイルを含めます。保存先は端末のダウンロードフォルダです。')}
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              className="outline"
-              onClick={async () =>
-                downloadBlob(
-                  await exportBackup(),
-                  `xmemo-backup-${new Date().toISOString().slice(0, 10)}.zip`,
-                )
-              }
-            >
-              {t('全データをエクスポート')}
-            </button>
-            <button
-              className="outline"
-              onClick={async () =>
-                downloadBlob(await exportBackup(active.id), `xmemo-${active.handle}.zip`)
-              }
-            >
-              {t('アカウントをエクスポート')}
-            </button>
-            <button className="outline" onClick={() => exportNotes(active.id, 'md')}>
-              {t('Markdown出力')}
-            </button>
-            <button className="outline" onClick={() => exportNotes(active.id, 'txt')}>
-              {t('テキスト出力')}
-            </button>
-          </div>
-          <div className="field">
-            <label>{t('インポート方法')}</label>
-            <select
-              value={importMode}
-              onChange={(e) => setImportMode(e.target.value as typeof importMode)}
-            >
-              <option value="merge">{t('マージ（IDを再割り当て）')}</option>
-              <option value="replace">{t('上書き（既存データを削除）')}</option>
-            </select>
-          </div>
-          <div className="field">
-            <label>{t('ZIPバックアップをインポート')}</label>
-            <input
-              type="file"
-              accept=".zip,application/zip"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                if (
-                  importMode === 'replace' &&
-                  !confirm(t('既存データをすべて上書きします。続行しますか？'))
-                )
-                  return;
-                try {
-                  await importBackup(file, importMode);
-                  alert('インポートしました。画面を更新します。');
-                  location.reload();
-                } catch (error) {
-                  alert(`インポート失敗: ${String(error)}`);
-                }
-              }}
-            />
-          </div>
-          <div style={{ margin: '18px 0' }}>
+            <div className="field">
+              <label>{t('表示件数')}</label>
+              <input
+                type="number"
+                min="0"
+                value={trendCount}
+                onChange={(e) => setTrendCount(+e.target.value)}
+              />
+            </div>
             <button
               className="outline"
               onClick={async () => {
-                const demo = await createAccount({
-                  name: 'デモアカウント',
-                  handle: `demo_${Date.now().toString().slice(-8)}`,
-                });
-                await createPost(demo.id, 'Xmemoのデモ投稿です。 #xmemo', prefs);
-                alert('デモデータを追加しました');
+                if (trendName.trim()) {
+                  await db.trends.put({
+                    id: id(),
+                    name: trendName.trim(),
+                    count: Math.max(0, Math.floor(trendCount)),
+                    manual: true,
+                  });
+                  setTrendName('');
+                  alert('トレンドを追加しました');
+                }
               }}
             >
-              {t('デモデータを追加')}
+              {t('トレンドを追加')}
             </button>
-            <p className="help">{t('任意で追加できます。初期状態は空です。')}</p>
           </div>
-          <button
-            className="outline"
-            style={{ color: '#f4212e' }}
-            onClick={() => openModal({ type: 'confirmClear' })}
-          >
-            {t('全データを削除')}
-          </button>
-        </div>
-      )}
-      {section === 'ストレージ' && (
-        <div style={{ padding: 16 }}>
-          <strong>
-            {t('使用量')}:{' '}
-            {storage.usage ? `${(storage.usage / 1024 / 1024).toFixed(1)} MB` : t('取得できません')}
-          </strong>
-          <div className="help">
-            {t('推定容量')}:{' '}
-            {storage.quota ? `${(storage.quota / 1024 / 1024).toFixed(0)} MB` : t('不明')}
-          </div>
-          <p className="help">
-            {t(
-              '容量はブラウザのストレージ見積もりです。保存容量が不足した場合はメディアを整理するか、バックアップを作成してください。',
-            )}
-          </p>
-        </div>
-      )}
-      {section === 'Xmemoについて' && (
-        <div style={{ padding: 16, lineHeight: 1.6 }}>
-          <h2 style={{ fontSize: '1.4rem', fontWeight: 700 }}>Xmemo</h2>
-          <p>
-            {t(
-              '非公式のローカルSNSシミュレーション・メモアプリです。Xとは提携していません。X APIは使用しません。',
-            )}
-          </p>
-          <p>
-            {t(
-              'すべてのローカルアカウントは同じブラウザ内で切り替え可能です。バッジは装飾です。ブラウザデータを消すと投稿やメッセージが消えるため、バックアップを保存してください。',
-            )}
-          </p>
-          <div className="field">
-            <label>{t('手動トレンド名')}</label>
-            <input value={trendName} onChange={(e) => setTrendName(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>{t('表示件数')}</label>
-            <input
-              type="number"
-              min="0"
-              value={trendCount}
-              onChange={(e) => setTrendCount(+e.target.value)}
-            />
-          </div>
-          <button
-            className="outline"
-            onClick={async () => {
-              if (trendName.trim()) {
-                await db.trends.put({
-                  id: id(),
-                  name: trendName.trim(),
-                  count: Math.max(0, Math.floor(trendCount)),
-                  manual: true,
-                });
-                setTrendName('');
-                alert('トレンドを追加しました');
-              }
-            }}
-          >
-            {t('トレンドを追加')}
-          </button>
-        </div>
-      )}
-    </>
+        )}
+      </div>
+    </div>
   );
 }

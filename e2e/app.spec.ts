@@ -86,7 +86,7 @@ test('profile, counts, bookmark, search and theme', async ({ page }) => {
   await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
   await page.getByRole('button', { name: 'プロフィールを編集' }).click();
   await page.getByRole('dialog').getByLabel('表示名').fill('Edited');
-  await page.getByRole('dialog').getByLabel('認証マーク（ローカル装飾）').selectOption('blue');
+  await page.getByRole('dialog').getByRole('button', { name: 'ブルーバッジ' }).click();
   await page.getByRole('dialog').getByLabel('アイコン形状').selectOption('square');
   await page.getByRole('dialog').getByLabel('誕生日').fill('2000-01-01');
   await page.getByRole('dialog').getByLabel('登録日').fill('2020-01-02T03:04');
@@ -109,7 +109,7 @@ test('profile, counts, bookmark, search and theme', async ({ page }) => {
   await page.locator('main').getByRole('textbox', { name: '検索' }).fill('Searchable');
   await expect(page.getByRole('article').getByText('Searchable memo')).toBeVisible();
   await page.getByRole('button', { name: '設定', exact: true }).click();
-  await page.getByRole('button', { name: '表示', exact: true }).click();
+  await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
   await page
     .locator('.setting-row')
     .filter({ hasText: 'テーマ' })
@@ -212,8 +212,12 @@ test('English display persists across reload', async ({ page }) => {
   await page.getByLabel('ユーザーID').fill('english_user');
   await page.getByRole('button', { name: 'アカウントを作成' }).click();
   await page.getByRole('button', { name: '設定', exact: true }).click();
-  await page.getByRole('button', { name: '言語', exact: true }).click();
-  await page.getByRole('combobox').selectOption('en');
+  await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
+  await page
+    .locator('.setting-row')
+    .filter({ hasText: '表示言語' })
+    .locator('select')
+    .selectOption('en');
   await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Home', exact: true }).click();
@@ -230,7 +234,7 @@ test('system theme follows changes while the app is open', async ({ page }) => {
   await page.getByLabel('ユーザーID').fill('theme_user');
   await page.getByRole('button', { name: 'アカウントを作成' }).click();
   await page.getByRole('button', { name: '設定', exact: true }).click();
-  await page.getByRole('button', { name: '表示', exact: true }).click();
+  await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
   await page
     .locator('.setting-row')
     .filter({ hasText: 'システムテーマと同期' })

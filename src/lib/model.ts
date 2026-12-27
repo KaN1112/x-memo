@@ -25,6 +25,8 @@ export interface SimRule {
 }
 export type SimRules = Record<Metric, SimRule>;
 export interface SimState {
+  /** Legacy records without this field used minutes; new records use seconds. */
+  unit?: 'seconds';
   enabled: boolean;
   mode: SimMode;
   status: 'running' | 'paused' | 'stopped';
@@ -55,6 +57,11 @@ export interface Account {
   avatarRadius: number;
   followingBase?: number;
   followersBase?: number;
+  postsBase?: number;
+  category?: string;
+  profileColor?: string;
+  avatarCrop?: { zoom: number; x: number; y: number };
+  headerCrop?: { zoom: number; x: number; y: number };
   pinnedPostId?: string;
   simMode?: SimMode;
   simRules?: SimRules;

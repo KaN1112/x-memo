@@ -16,7 +16,8 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { db } from '@/lib/db';
-import { formatCount, safeUrl } from '@/lib/actions';
+import { formatCount, formatExactCount, safeUrl } from '@/lib/actions';
+import { ImageViewer } from './ImageViewer';
 import { displayedCounts } from '@/lib/simulation';
 import { useT } from '@/lib/i18n';
 import {
@@ -45,7 +46,10 @@ export function Avatar({
   );
   const [src, setSrc] = useState('');
   useEffect(() => {
-    if (!media) return;
+    if (!media) {
+      setSrc('');
+      return;
+    }
     const url = URL.createObjectURL(media.blob);
     setSrc(url);
     return () => URL.revokeObjectURL(url);
@@ -55,7 +59,18 @@ export function Avatar({
     height: size,
     borderRadius: account?.avatarShape === 'square' ? `${account.avatarRadius}px` : '50%',
   };
-  const content = src ? <img src={src} alt="" /> : (account?.name?.[0] ?? '?').toUpperCase();
+  const content = src ? (
+    <img
+      src={src}
+      alt=""
+      style={{
+        objectPosition: `${account?.avatarCrop?.x ?? 50}% ${account?.avatarCrop?.y ?? 50}%`,
+        transform: `scale(${account?.avatarCrop?.zoom ?? 1})`,
+      }}
+    />
+  ) : (
+    (account?.name?.[0] ?? '?').toUpperCase()
+  );
   return onClick ? (
     <button
       type="button"
@@ -97,7 +112,7 @@ export function BadgeMark({ account }: { account?: Account }) {
     </span>
   );
 }
-function OneMedia({ mediaId }: { mediaId: string }) {
+function OneMedia({ mediaId, onOpen }: { mediaId: string; onOpen: () => void }) {
   const media = useLiveQuery(() => db.media.get(mediaId), [mediaId]);
   const [url, setUrl] = useState('');
   useEffect(() => {
@@ -108,18 +123,38 @@ function OneMedia({ mediaId }: { mediaId: string }) {
   }, [media]);
   if (!media || !url) return <div style={{ minHeight: 150, background: 'var(--hover)' }} />;
   return media.mime.startsWith('video/') ? (
-    <video controls src={url} aria-label={media.name} />
+    <video
+      controls
+      src={url}
+      aria-label={media.name}
+      onClick={(event) => event.stopPropagation()}
+    />
   ) : (
-    <img src={url} alt={media.name} loading="lazy" />
+    <button
+      type="button"
+      className="media-button"
+      data-media
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+      aria-label={`画像を拡大: ${media.name}`}
+    >
+      <img src={url} alt={media.name} loading="lazy" />
+    </button>
   );
 }
 export function MediaGrid({ ids }: { ids: string[] }) {
+  const [viewer, setViewer] = useState<number | null>(null);
   if (!ids.length) return null;
   return (
     <div className={`media-grid ${['', 'one', 'two', 'three', 'four'][Math.min(4, ids.length)]}`}>
       {ids.map((mediaId) => (
-        <OneMedia key={mediaId} mediaId={mediaId} />
+        <OneMedia key={mediaId} mediaId={mediaId} onOpen={() => setViewer(ids.indexOf(mediaId))} />
       ))}
+      {viewer !== null && (
+        <ImageViewer ids={ids} initial={viewer} onClose={() => setViewer(null)} />
+      )}
     </div>
   );
 }
@@ -155,17 +190,21 @@ export function Dialog({
   children,
   onClose,
   footer,
+  variant,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
+  variant?: 'profile';
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const previous = document.activeElement as HTMLElement | null;
     ref.current
       ?.querySelector<HTMLElement>(
@@ -196,6 +235,7 @@ export function Dialog({
     document.addEventListener('keydown', handler);
     return () => {
       document.removeEventListener('keydown', handler);
+      document.body.style.overflow = previousOverflow;
       previous?.focus();
     };
   }, []);
@@ -207,14 +247,25 @@ export function Dialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="modal">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`modal ${variant === 'profile' ? 'profile-modal' : ''}`}
+      >
+        <div className="modal-header">
           <button className="icon-button" onClick={onClose} aria-label={t('閉じる')}>
             <X />
           </button>
           <h2 style={{ margin: 0 }}>{title}</h2>
+          {variant === 'profile' && (
+            <button type="submit" form="profile-form" className="primary profile-save">
+              {t('保存')}
+            </button>
+          )}
         </div>
-        <div style={{ marginTop: 16 }}>{children}</div>
+        <div className="modal-content">{children}</div>
         {footer && <div className="modal-footer">{footer}</div>}
       </div>
     </div>
@@ -303,7 +354,21 @@ export function PostCard({
         ['copy', 'リンクをコピー'],
       ];
   return (
-    <article className="post" aria-label={`${account?.name ?? t('不明')} ${t('の投稿')}`}>
+    <article
+      className="post"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onAction('details', post);
+        }
+      }}
+      onClick={(event) => {
+        if (!(event.target as HTMLElement).closest('button,a,input,video,[data-media]'))
+          onAction('details', post);
+      }}
+      aria-label={`${account?.name ?? t('不明')} ${t('の投稿')}`}
+    >
       <Avatar account={account} onClick={() => onProfile(post.accountId)} />
       <div className="post-body">
         <div className="post-title">
@@ -460,6 +525,137 @@ export function PostCard({
           </button>
         </div>
       </div>
+    </article>
+  );
+}
+export function PostDetail({
+  post,
+  accounts,
+  prefs,
+  activeId,
+  likes,
+  reposts,
+  bookmarks,
+  onAction,
+  onProfile,
+  onToggle,
+}: {
+  post: Post;
+  accounts: Account[];
+  prefs: AppPrefs;
+  activeId: string;
+  likes: ReactionRecord[];
+  reposts: ReactionRecord[];
+  bookmarks: Bookmark[];
+  onAction: (action: PostAction, post: Post) => void;
+  onProfile: (id: string) => void;
+  onToggle: (kind: 'likes' | 'reposts' | 'bookmarks', post: Post) => void;
+}) {
+  const t = useT();
+  const account = accounts.find((a) => a.id === post.accountId);
+  const replies =
+    useLiveQuery(() => db.posts.where('replyToId').equals(post.id).count(), [post.id]) ?? 0;
+  const quotes =
+    useLiveQuery(() => db.posts.where('quoteId').equals(post.id).count(), [post.id]) ?? 0;
+  const actual: Counts = {
+    ...zeroCounts(),
+    likes: likes.filter((x) => x.postId === post.id).length,
+    reposts: reposts.filter((x) => x.postId === post.id).length,
+    bookmarks: bookmarks.filter((x) => x.postId === post.id).length,
+    replies,
+    quotes,
+  };
+  const counts = displayedCounts(post, actual);
+  const liked = likes.some((x) => x.postId === post.id && x.accountId === activeId);
+  const reposted = reposts.some((x) => x.postId === post.id && x.accountId === activeId);
+  const bookmarked = bookmarks.some((x) => x.postId === post.id && x.accountId === activeId);
+  const exact = (value: number) => formatExactCount(value, prefs.language);
+  return (
+    <article className="post-detail">
+      <div className="detail-author">
+        <Avatar account={account} size={42} onClick={() => onProfile(post.accountId)} />
+        <button className="detail-author-name" onClick={() => onProfile(post.accountId)}>
+          <strong>
+            {account?.name ?? t('削除されたアカウント')}
+            <BadgeMark account={account} />
+          </strong>
+          <span className="muted">@{account?.handle ?? 'deleted'}</span>
+        </button>
+        <button
+          className="icon-button"
+          style={{ marginLeft: 'auto' }}
+          onClick={() => onAction('sim', post)}
+          aria-label={t('自動エンゲージメント設定')}
+        >
+          <Ellipsis />
+        </button>
+      </div>
+      {post.body && (
+        <div className="detail-text">
+          <RichText text={post.body} />
+        </div>
+      )}
+      <MediaGrid ids={post.mediaIds} />
+      {post.pollId && <PollView pollId={post.pollId} activeId={activeId} />}
+      <div className="detail-date">
+        {new Intl.DateTimeFormat(prefs.language === 'ja' ? 'ja-JP' : 'en-US', {
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        }).format(post.createdAt)}{' '}
+        · <strong>{exact(counts.views)}</strong> {t('表示回数')}
+      </div>
+      <div className="detail-stats">
+        {(
+          [
+            ['reposts', 'リポスト'],
+            ['quotes', '引用'],
+            ['replies', '返信'],
+            ['likes', 'いいね'],
+            ['bookmarks', 'ブックマーク'],
+          ] as const
+        ).map(([metric, label]) => (
+          <span key={metric}>
+            <strong>{exact(counts[metric])}</strong> {t(label)}
+          </span>
+        ))}
+      </div>
+      <div className="post-actions detail-actions">
+        <button className="action" aria-label={t('返信')} onClick={() => onAction('reply', post)}>
+          <MessageCircle />
+        </button>
+        <button
+          className={`action ${reposted ? 'reposted' : ''}`}
+          aria-label={t('リポスト')}
+          onClick={() => onToggle('reposts', post)}
+        >
+          <Repeat2 />
+        </button>
+        <button
+          className={`action ${liked ? 'liked' : ''}`}
+          aria-label={t('いいね')}
+          onClick={() => onToggle('likes', post)}
+        >
+          <Heart fill={liked ? 'currentColor' : 'none'} />
+        </button>
+        <button
+          className={`action ${bookmarked ? 'bookmarked' : ''}`}
+          aria-label={t('ブックマーク')}
+          onClick={() => onToggle('bookmarks', post)}
+        >
+          <BookmarkIcon fill={bookmarked ? 'currentColor' : 'none'} />
+        </button>
+        <button className="action" aria-label={t('共有')} onClick={() => onAction('share', post)}>
+          <Share />
+        </button>
+      </div>
+      <p className="help detail-disclaimer">
+        {t('手動設定値と自動シミュレーション値は実際のSNSの反応ではありません。')} {t('自動増加')}:{' '}
+        {t('いいね')} {exact(post.sim?.increments.likes ?? 0)} · {t('表示回数')}{' '}
+        {exact(post.sim?.increments.views ?? 0)}
+      </p>
     </article>
   );
 }

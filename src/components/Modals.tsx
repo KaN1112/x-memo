@@ -1,7 +1,16 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Camera, Trash2 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { createAccount, deletePost, saveMedia, safeUrl, clampCounts } from '@/lib/actions';
+import {
+  createAccount,
+  deletePost,
+  saveMedia,
+  safeUrl,
+  clampCounts,
+  safeCount,
+} from '@/lib/actions';
 import { db } from '@/lib/db';
 import { createSimulation, makeRules, validateRules } from '@/lib/simulation';
 import { useT } from '@/lib/i18n';
@@ -17,7 +26,7 @@ import {
   metrics,
   now,
 } from '@/lib/model';
-import { Composer } from './UI';
+import { Avatar, BadgeMark, Composer } from './UI';
 import { SimRulesEditor } from './SimRulesEditor';
 const metricLabels: Record<Metric, string> = {
   likes: 'いいね',
@@ -266,6 +275,21 @@ function AccountForm({
     </div>
   );
 }
+function useProfilePreview(mediaId?: string, file?: File) {
+  const media = useLiveQuery(() => (mediaId ? db.media.get(mediaId) : undefined), [mediaId]);
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const blob = file ?? media?.blob;
+    if (!blob) {
+      setUrl('');
+      return;
+    }
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file, media]);
+  return url;
+}
 function ProfileForm({
   account,
   onSave,
@@ -290,10 +314,21 @@ function ProfileForm({
     [radius, setRadius] = useState(account.avatarRadius),
     [followingBase, setFollowingBase] = useState(account.followingBase ?? 0),
     [followersBase, setFollowersBase] = useState(account.followersBase ?? 0),
+    [postsBase, setPostsBase] = useState(account.postsBase ?? 0),
+    [category, setCategory] = useState(account.category ?? ''),
+    [profileColor, setProfileColor] = useState(account.profileColor ?? '#1d9bf0'),
+    [avatarCrop, setAvatarCrop] = useState(account.avatarCrop ?? { zoom: 1, x: 50, y: 50 }),
+    [headerCrop, setHeaderCrop] = useState(account.headerCrop ?? { zoom: 1, x: 50, y: 50 }),
+    [avatarRemoved, setAvatarRemoved] = useState(false),
+    [headerRemoved, setHeaderRemoved] = useState(false),
     [avatar, setAvatar] = useState<File>(),
     [header, setHeader] = useState<File>();
+  const avatarUrl = useProfilePreview(avatarRemoved ? undefined : account.avatarMediaId, avatar);
+  const headerUrl = useProfilePreview(headerRemoved ? undefined : account.headerMediaId, header);
   return (
     <form
+      id="profile-form"
+      className="profile-form"
       onSubmit={async (e) => {
         e.preventDefault();
         const normalized = handle.trim().replace(/^@/, '').toLowerCase();
@@ -303,6 +338,10 @@ function ProfileForm({
           return alert(t('このユーザーIDは使用されています'));
         if (website && !safeUrl(website))
           return alert(t('Webサイトは http または https にしてください'));
+        if ([followingBase, followersBase, postsBase].some((n) => safeCount(n) === null))
+          return alert(t('数値は0以上の安全な整数で入力してください'));
+        const joined = new Date(joinedAt).getTime();
+        if (!Number.isFinite(joined)) return alert(t('利用開始日が無効です'));
         const changes: Partial<Account> = {
           name: name.trim(),
           handle: normalized,
@@ -310,19 +349,151 @@ function ProfileForm({
           location,
           website,
           birthday,
-          createdAt: new Date(joinedAt).getTime(),
+          createdAt: joined,
           badge,
           avatarShape: shape,
           avatarRadius: radius,
-          followingBase: Math.max(0, Math.floor(followingBase)),
-          followersBase: Math.max(0, Math.floor(followersBase)),
+          followingBase,
+          followersBase,
+          postsBase,
+          category,
+          profileColor,
+          avatarCrop,
+          headerCrop,
           updatedAt: now(),
         };
+        if (avatarRemoved) changes.avatarMediaId = undefined;
+        if (headerRemoved) changes.headerMediaId = undefined;
         if (avatar) changes.avatarMediaId = await saveMedia(avatar, account.id);
         if (header) changes.headerMediaId = await saveMedia(header, account.id);
         onSave(changes);
       }}
     >
+      <div className="profile-edit-images">
+        <div className="profile-edit-banner">
+          {headerUrl && (
+            <img
+              src={headerUrl}
+              alt={t('ヘッダープレビュー')}
+              style={{
+                objectPosition: `${headerCrop.x}% ${headerCrop.y}%`,
+                transform: `scale(${headerCrop.zoom})`,
+              }}
+            />
+          )}
+          <label
+            className="edit-image-camera banner-camera"
+            htmlFor="profile-header"
+            aria-label={t('ヘッダー画像を変更')}
+          >
+            <Camera size={20} />
+          </label>
+          {headerUrl && (
+            <button
+              type="button"
+              className="edit-image-remove banner-remove"
+              aria-label={t('ヘッダー画像を削除')}
+              onClick={() => {
+                setHeader(undefined);
+                setHeaderRemoved(true);
+              }}
+            >
+              <Trash2 size={18} />
+            </button>
+          )}
+        </div>
+        <div
+          className="profile-edit-avatar"
+          style={{ borderRadius: shape === 'square' ? radius : '50%' }}
+        >
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={t('プロフィール画像プレビュー')}
+              style={{
+                objectPosition: `${avatarCrop.x}% ${avatarCrop.y}%`,
+                transform: `scale(${avatarCrop.zoom})`,
+              }}
+            />
+          ) : (
+            <Avatar
+              account={{
+                ...account,
+                avatarMediaId: undefined,
+                avatarShape: shape,
+                avatarRadius: radius,
+              }}
+              size={80}
+            />
+          )}
+          <label
+            className="edit-image-camera"
+            htmlFor="profile-avatar"
+            aria-label={t('プロフィール画像を変更')}
+          >
+            <Camera size={18} />
+          </label>
+          {avatarUrl && (
+            <button
+              type="button"
+              className="edit-image-remove"
+              aria-label={t('プロフィール画像を削除')}
+              onClick={() => {
+                setAvatar(undefined);
+                setAvatarRemoved(true);
+              }}
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
+        </div>
+        <input
+          className="visually-hidden"
+          id="profile-avatar"
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            setAvatar(e.target.files?.[0]);
+            setAvatarRemoved(false);
+          }}
+        />
+        <input
+          className="visually-hidden"
+          id="profile-header"
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            setHeader(e.target.files?.[0]);
+            setHeaderRemoved(false);
+          }}
+        />
+      </div>
+      <details className="crop-controls">
+        <summary>{t('画像の拡大・位置を調整')}</summary>
+        {(
+          [
+            ['ヘッダー', headerCrop, setHeaderCrop],
+            ['アイコン', avatarCrop, setAvatarCrop],
+          ] as const
+        ).map(([label, crop, setCrop]) => (
+          <div key={label}>
+            <strong>{t(label)}</strong>
+            {(['zoom', 'x', 'y'] as const).map((key) => (
+              <label key={key}>
+                {t(key === 'zoom' ? '拡大率' : key === 'x' ? '横位置' : '縦位置')}
+                <input
+                  type="range"
+                  min={key === 'zoom' ? 1 : 0}
+                  max={key === 'zoom' ? 3 : 100}
+                  step={key === 'zoom' ? 0.05 : 1}
+                  value={crop[key]}
+                  onChange={(event) => setCrop({ ...crop, [key]: Number(event.target.value) })}
+                />
+              </label>
+            ))}
+          </div>
+        ))}
+      </details>
       <div className="field">
         <label htmlFor="profile-name">{t('表示名')}</label>
         <input id="profile-name" required value={name} onChange={(e) => setName(e.target.value)} />
@@ -337,26 +508,16 @@ function ProfileForm({
         />
       </div>
       <div className="field">
-        <label htmlFor="profile-avatar">{t('プロフィール画像')}</label>
-        <input
-          id="profile-avatar"
-          type="file"
-          accept="image/*"
-          onChange={(e) => setAvatar(e.target.files?.[0])}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor="profile-header">{t('ヘッダー画像')}</label>
-        <input
-          id="profile-header"
-          type="file"
-          accept="image/*"
-          onChange={(e) => setHeader(e.target.files?.[0])}
-        />
-      </div>
-      <div className="field">
         <label htmlFor="profile-bio">{t('自己紹介')}</label>
         <textarea id="profile-bio" value={bio} onChange={(e) => setBio(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="profile-category">{t('カテゴリー')}</label>
+        <input
+          id="profile-category"
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+        />
       </div>
       <div className="field">
         <label htmlFor="profile-location">{t('場所')}</label>
@@ -370,37 +531,53 @@ function ProfileForm({
         <label htmlFor="profile-website">{t('Webサイト')}</label>
         <input id="profile-website" value={website} onChange={(e) => setWebsite(e.target.value)} />
       </div>
-      <div className="field">
-        <label htmlFor="profile-birthday">{t('誕生日')}</label>
-        <input
-          id="profile-birthday"
-          type="date"
-          value={birthday}
-          onChange={(e) => setBirthday(e.target.value)}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor="profile-joined">{t('登録日')}</label>
-        <input
-          id="profile-joined"
-          type="datetime-local"
-          required
-          value={joinedAt}
-          onChange={(e) => setJoinedAt(e.target.value)}
-        />
+      <div className="profile-field-grid">
+        <div className="field">
+          <label htmlFor="profile-birthday">{t('誕生日')}</label>
+          <input
+            id="profile-birthday"
+            type="date"
+            value={birthday}
+            onChange={(e) => setBirthday(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="profile-joined">{t('登録日')}</label>
+          <input
+            id="profile-joined"
+            type="datetime-local"
+            required
+            value={joinedAt}
+            onChange={(e) => setJoinedAt(e.target.value)}
+          />
+        </div>
       </div>
       <div className="field">
         <label htmlFor="profile-badge">{t('認証マーク（ローカル装飾）')}</label>
-        <select
-          id="profile-badge"
-          value={badge}
-          onChange={(e) => setBadge(e.target.value as Account['badge'])}
-        >
-          <option value="none">{t('なし')}</option>
-          <option value="blue">{t('ブルーバッジ')}</option>
-          <option value="gold">{t('ゴールド企業バッジ')}</option>
-          <option value="gray">{t('グレー組織バッジ')}</option>
-        </select>
+        <div className="badge-options" id="profile-badge">
+          {(['none', 'blue', 'gold', 'gray'] as const).map((value) => (
+            <button
+              type="button"
+              key={value}
+              className={badge === value ? 'selected' : ''}
+              onClick={() => setBadge(value)}
+              aria-pressed={badge === value}
+            >
+              {value !== 'none' && <BadgeMark account={{ ...account, badge: value }} />}
+              {t(
+                {
+                  none: 'なし',
+                  blue: 'ブルーバッジ',
+                  gold: 'ゴールド企業バッジ',
+                  gray: 'グレー組織バッジ',
+                }[value],
+              )}
+            </button>
+          ))}
+        </div>
+        <small className="help">
+          {t('自分用の表示です。実際の本人確認や企業認証ではありません。')}
+        </small>
       </div>
       <div className="field">
         <label htmlFor="profile-shape">{t('アイコン形状')}</label>
@@ -427,27 +604,47 @@ function ProfileForm({
           />
         </div>
       )}
+      <div className="profile-field-grid">
+        <div className="field">
+          <label htmlFor="profile-following">{t('フォロー数の手動値')}</label>
+          <input
+            id="profile-following"
+            type="number"
+            min="0"
+            value={followingBase}
+            onChange={(e) => setFollowingBase(+e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="profile-followers">{t('フォロワー数の手動値')}</label>
+          <input
+            id="profile-followers"
+            type="number"
+            min="0"
+            value={followersBase}
+            onChange={(e) => setFollowersBase(+e.target.value)}
+          />
+        </div>
+      </div>
       <div className="field">
-        <label htmlFor="profile-following">{t('フォロー数の手動値')}</label>
+        <label htmlFor="profile-posts">{t('表示用ポスト数')}</label>
         <input
-          id="profile-following"
+          id="profile-posts"
           type="number"
           min="0"
-          value={followingBase}
-          onChange={(e) => setFollowingBase(+e.target.value)}
+          value={postsBase}
+          onChange={(e) => setPostsBase(+e.target.value)}
         />
       </div>
       <div className="field">
-        <label htmlFor="profile-followers">{t('フォロワー数の手動値')}</label>
+        <label htmlFor="profile-color">{t('プロフィールカラー')}</label>
         <input
-          id="profile-followers"
-          type="number"
-          min="0"
-          value={followersBase}
-          onChange={(e) => setFollowersBase(+e.target.value)}
+          id="profile-color"
+          type="color"
+          value={profileColor}
+          onChange={(e) => setProfileColor(e.target.value)}
         />
       </div>
-      <button className="primary">{t('保存')}</button>
     </form>
   );
 }
@@ -540,6 +737,10 @@ function EditCounts({
       <button
         className="primary"
         onClick={async () => {
+          if (metrics.some((metric) => safeCount(base[metric]) === null)) {
+            alert(t('数値は0以上の安全な整数で入力してください'));
+            return;
+          }
           await db.posts.update(post.id, { base: clampCounts(base) });
           close();
           alert(t('保存しました'));
@@ -592,9 +793,9 @@ function EditSim({
   alert: (s: string) => void;
 }) {
   const t = useT();
-  const [mode, setMode] = useState<SimMode>(post.sim.mode),
-    [rules, setRules] = useState(post.sim.rules),
-    [status, setStatus] = useState(post.sim.status);
+  const [mode, setMode] = useState<SimMode>(post.sim?.mode ?? 'off'),
+    [rules, setRules] = useState(post.sim?.rules ?? makeRules('normal')),
+    [status, setStatus] = useState(post.sim?.status ?? 'stopped');
   const [reset, setReset] = useState(false);
   const modes: SimMode[] = ['off', 'slow', 'normal', 'fast', 'buzz', 'random', 'custom'];
   const names = ['OFF', 'ゆっくり', '通常', '高速', 'バズ', 'ランダム', 'カスタム'];
@@ -602,7 +803,8 @@ function EditSim({
     <div>
       <p className="help">
         {t('数値はローカルのシミュレーションです。Xや外部ユーザーによる反応ではありません。')}{' '}
-        {t('現在')}: {post.sim.trend} / {t('自動増加')} {post.sim.increments.likes} {t('いいね')}
+        {t('現在')}: {post.sim?.trend ?? 'quiet'} / {t('自動増加')}{' '}
+        {post.sim?.increments.likes ?? 0} {t('いいね')}
       </p>
       <div className="field">
         <label htmlFor="post-sim-mode">{t('モード')}</label>
@@ -612,6 +814,7 @@ function EditSim({
           onChange={(e) => {
             const next = e.target.value as SimMode;
             setMode(next);
+            setStatus(next === 'off' ? 'stopped' : 'running');
             if (next !== 'custom') setRules(makeRules(next));
           }}
         >
@@ -651,7 +854,7 @@ function EditSim({
               }
             }
             let sim = post.sim;
-            if (reset || mode !== post.sim.mode)
+            if (!sim || reset || mode !== post.sim.mode)
               sim = createSimulation(mode, now(), mode === 'custom' ? rules : undefined);
             else sim = { ...sim, rules, status, enabled: mode !== 'off' };
             sim.status = status;

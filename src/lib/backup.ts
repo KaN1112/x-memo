@@ -1,7 +1,8 @@
 import JSZip from 'jszip';
 import { z } from 'zod';
 import { db } from './db';
-import { defaultPrefs, id } from './model';
+import { defaultPrefs, id, metrics, type Account, type Post } from './model';
+import { makeRules } from './simulation-rules';
 const tableNames = [
   'accounts',
   'posts',
@@ -57,7 +58,7 @@ const prefsSchema = z.object({
 });
 const uiSchema = z.object({ activeId: z.string(), prefs: prefsSchema });
 const manifestSchema = z.object({
-  schemaVersion: z.literal(4),
+  schemaVersion: z.union([z.literal(4), z.literal(5)]),
   exportedAt: z.number(),
   scope: z.enum(['all', 'account']),
   accountId: z.string().optional(),
@@ -265,7 +266,7 @@ export async function exportBackup(accountId?: string) {
   zip.file(
     'manifest.json',
     JSON.stringify({
-      schemaVersion: 4,
+      schemaVersion: 5,
       exportedAt: Date.now(),
       scope: accountId ? 'account' : 'all',
       accountId,
@@ -298,6 +299,35 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
   for (const account of data.accounts) accountSchema.parse(account);
   for (const post of data.posts) postSchema.parse(post);
   for (const media of data.media) mediaSchema.parse(media);
+  if (manifest.schemaVersion === 4) {
+    for (const account of data.accounts as unknown as Account[])
+      if (account.simRules)
+        for (const rule of Object.values(account.simRules)) {
+          rule.minInterval *= 60;
+          rule.maxInterval *= 60;
+          rule.duration *= 60;
+          rule.delay *= 60;
+        }
+    for (const post of data.posts as unknown as Post[]) {
+      if (post.sim.unit === 'seconds') continue;
+      if (post.sim.mode === 'custom') {
+        for (const rule of Object.values(post.sim.rules)) {
+          rule.minInterval *= 60;
+          rule.maxInterval *= 60;
+          rule.duration *= 60;
+          rule.delay *= 60;
+        }
+      } else {
+        post.sim.rules = makeRules(post.sim.mode);
+        if (post.sim.mode === 'fast') post.sim.targets.views = Math.max(4, post.sim.targets.views);
+        if (post.sim.status === 'running')
+          for (const metric of metrics)
+            if (post.sim.increments[metric] < post.sim.targets[metric])
+              post.sim.nextAt[metric] = Date.now() + post.sim.rules[metric].minInterval * 1000;
+      }
+      post.sim.unit = 'seconds';
+    }
+  }
   validateReferences(data);
   for (const media of data.media) {
     const entry = zip.file(`media/${media.id}`);
@@ -371,7 +401,7 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
       'xmemo-ui',
       JSON.stringify({
         state: { activeId, prefs: manifest.ui?.prefs ?? storedUI()?.prefs ?? defaultPrefs },
-        version: 0,
+        version: manifest.schemaVersion === 4 ? 0 : 2,
       }),
     );
   }
