@@ -56,6 +56,7 @@ test('works after a cached offline reload', async ({ page, context }) => {
   await page.getByLabel('表示名').fill('Offline');
   await page.getByLabel('ユーザーID').fill('offline');
   await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  await expect(page.getByText('まだポストがありません')).toBeVisible();
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload({ waitUntil: 'networkidle' });
   await expect(page.getByText('まだポストがありません')).toBeVisible({ timeout: 15000 });
