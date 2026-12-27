@@ -1,0 +1,1476 @@
+'use client';
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Bell,
+  Bookmark,
+  CircleEllipsis,
+  Home,
+  List,
+  Mail,
+  Search,
+  Settings as SettingsIcon,
+  UserRound,
+  Feather,
+  ArrowLeft,
+  MoreHorizontal,
+  Pin,
+} from 'lucide-react';
+import { db } from '@/lib/db';
+import { createAccount, createPost, safeUrl, toggleFollow, toggleReaction } from '@/lib/actions';
+import { runSimulationTick } from '@/lib/simulation';
+import { type Account, type Post, id, now } from '@/lib/model';
+import { useUI } from '@/lib/store';
+import { tr, useT } from '@/lib/i18n';
+import { Avatar, BadgeMark, Composer, Dialog, PostCard, type PostAction } from './UI';
+import { ModalContent } from './Modals';
+import { SettingsPage } from './SettingsPage';
+import { MessagesPage } from './MessagesPage';
+
+type Page =
+  | 'home'
+  | 'explore'
+  | 'notifications'
+  | 'messages'
+  | 'bookmarks'
+  | 'lists'
+  | 'profile'
+  | 'settings'
+  | 'post'
+  | 'drafts';
+export type Modal = {
+  type:
+    | 'compose'
+    | 'account'
+    | 'editProfile'
+    | 'editPost'
+    | 'counts'
+    | 'datetime'
+    | 'sim'
+    | 'deletePost'
+    | 'deleteAccount'
+    | 'newList'
+    | 'newFolder'
+    | 'reminder'
+    | 'bookmarkFolder'
+    | 'drafts'
+    | 'confirmClear';
+  post?: Post;
+  targetId?: string;
+} | null;
+const nav: { page: Page; label: string; icon: typeof Home }[] = [
+  { page: 'home', label: 'ホーム', icon: Home },
+  { page: 'explore', label: '話題を検索', icon: Search },
+  { page: 'notifications', label: '通知', icon: Bell },
+  { page: 'messages', label: 'メッセージ', icon: Mail },
+  { page: 'bookmarks', label: 'ブックマーク', icon: Bookmark },
+  { page: 'lists', label: 'リスト', icon: List },
+  { page: 'profile', label: 'プロフィール', icon: UserRound },
+  { page: 'settings', label: '設定', icon: SettingsIcon },
+];
+const EMPTY: never[] = [];
+export default function App() {
+  const { activeId, setActiveId, prefs } = useUI();
+  const t = (value: string) => tr(value, prefs.language);
+  const [dbError, setDbError] = useState('');
+  const accounts = useLiveQuery(() => db.accounts.toArray(), []) ?? EMPTY;
+  const accountLoaded = useLiveQuery(() => db.accounts.count(), []);
+  const [page, setPage] = useState<Page>('home'),
+    [profileId, setProfileId] = useState(''),
+    [postId, setPostId] = useState('');
+  const [modal, setModal] = useState<Modal>(null),
+    [toast, setToast] = useState(''),
+    [drawer, setDrawer] = useState(false),
+    [switcher, setSwitcher] = useState(false);
+  const [homeTab, setHomeTab] = useState('おすすめ'),
+    [sort, setSort] = useState<'new' | 'old' | 'popular' | 'random'>('new'),
+    [limit, setLimit] = useState(50),
+    [selectedFolder, setSelectedFolder] = useState('');
+  const [search, setSearch] = useState(''),
+    [searchTab, setSearchTab] = useState('話題'),
+    [notifTab, setNotifTab] = useState('すべて'),
+    [profileTab, setProfileTab] = useState('ポスト');
+  const posts =
+    useLiveQuery(() => db.posts.orderBy('createdAt').reverse().limit(limit).toArray(), [limit]) ??
+    EMPTY;
+  const likes = useLiveQuery(() => db.likes.toArray(), []) ?? EMPTY;
+  const reposts = useLiveQuery(() => db.reposts.toArray(), []) ?? EMPTY;
+  const bookmarks = useLiveQuery(() => db.bookmarks.toArray(), []) ?? EMPTY;
+  const follows = useLiveQuery(() => db.follows.toArray(), []) ?? EMPTY;
+  const notifications = useLiveQuery(() => db.notifications.toArray(), []) ?? EMPTY;
+  const lists = useLiveQuery(() => db.lists.toArray(), []) ?? EMPTY;
+  const listMembers = useLiveQuery(() => db.listMembers.toArray(), []) ?? EMPTY;
+  const folders = useLiveQuery(() => db.bookmarkFolders.toArray(), []) ?? EMPTY;
+  const drafts = useLiveQuery(() => db.drafts.toArray(), []) ?? EMPTY;
+  const reminders = useLiveQuery(() => db.reminders.toArray(), []) ?? EMPTY;
+  const trendsManual = useLiveQuery(() => db.trends.toArray(), []) ?? EMPTY;
+  const active = accounts.find((a) => a.id === activeId) ?? accounts[0];
+  useEffect(() => {
+    if (accounts.length && !activeId) setActiveId(accounts[0].id);
+  }, [accounts, activeId, setActiveId]);
+  useEffect(() => {
+    db.open().catch((error) =>
+      setDbError(`ブラウザ内ストレージを利用できません: ${String(error)}`),
+    );
+  }, []);
+  useEffect(() => {
+    const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const theme = prefs.syncSystem ? (systemTheme.matches ? 'black' : 'light') : prefs.theme;
+      const palette =
+        theme === 'light'
+          ? ['#fff', '#0f1419', '#536471', '#eff3f4', '#f7f9f9']
+          : theme === 'dim'
+            ? ['#15202b', '#f7f9f9', '#8b98a5', '#38444d', '#1e2732']
+            : ['#000', '#e7e9ea', '#71767b', '#2f3336', '#080808'];
+      ['--bg', '--text', '--muted', '--border', '--hover'].forEach((k, i) =>
+        document.documentElement.style.setProperty(k, palette[i]),
+      );
+      document.documentElement.style.setProperty('--accent', prefs.accent);
+      document.documentElement.style.setProperty('--font-scale', String(prefs.fontScale));
+      document.documentElement.lang = prefs.language;
+    };
+    apply();
+    if (prefs.syncSystem) systemTheme.addEventListener('change', apply);
+    return () => systemTheme.removeEventListener('change', apply);
+  }, [prefs]);
+  useEffect(() => {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }, []);
+  useEffect(() => {
+    const requested = new URLSearchParams(location.search).get('post');
+    if (requested) {
+      setPostId(requested);
+      setPage('post');
+    }
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setInterval>;
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        await runSimulationTick(prefs);
+        localStorage.setItem('xmemo-last-seen', String(now()));
+        const time = now();
+        const due = await db.reminders
+          .where('dueAt')
+          .belowOrEqual(time)
+          .and((r) => !r.fired)
+          .toArray();
+        for (const r of due) {
+          await db.reminders.update(r.id, { fired: true });
+          await db.notifications.add({
+            id: id(),
+            accountId: r.accountId,
+            type: 'reminder',
+            postId: r.postId,
+            createdAt: time,
+            read: false,
+          });
+        }
+      } catch (e) {
+        console.error('Scheduler:', e);
+      }
+    };
+    const start = async () => {
+      const lastSeen = Number(localStorage.getItem('xmemo-last-seen') ?? 0);
+      if (prefs.catchUp === 'foreground' && lastSeen && now() - lastSeen > 10000) {
+        const gap = now() - lastSeen;
+        await db.posts.toCollection().modify((post) => {
+          if (post.sim?.status === 'running')
+            for (const metric of Object.keys(post.sim.nextAt) as (keyof typeof post.sim.nextAt)[])
+              post.sim.nextAt[metric] = (post.sim.nextAt[metric] ?? now()) + gap;
+        });
+      }
+      if (!stopped) {
+        await tick();
+        timer = setInterval(() => void tick(), 2500);
+      }
+    };
+    void start();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [prefs]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 3000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const alert = (message: string) => setToast(t(message));
+  const go = (next: Page) => {
+    setPage(next);
+    setDrawer(false);
+    setSwitcher(false);
+    window.scrollTo(0, 0);
+  };
+  const profile = (accountId: string) => {
+    setProfileId(accountId);
+    setProfileTab('ポスト');
+    go('profile');
+  };
+  const submitPost = async (
+    body: string,
+    files: File[],
+    options: { scheduledAt?: number; poll?: { options: string[]; closesAt: number } },
+    extra: { replyToId?: string; quoteId?: string; threadId?: string } = {},
+  ) => {
+    if (!active) return;
+    try {
+      await createPost(active.id, body, prefs, { files, ...options, ...extra });
+      alert(options.scheduledAt ? '予約しました' : '投稿しました');
+      setModal(null);
+    } catch (e) {
+      alert(String(e instanceof Error ? e.message : e));
+      throw e;
+    }
+  };
+  const handleAction = async (action: PostAction, post: Post) => {
+    if (action === 'details') {
+      setPostId(post.id);
+      go('post');
+      return;
+    }
+    if (action === 'copy' || action === 'share') {
+      const url = `${location.origin}/?post=${post.id}`;
+      if (action === 'share' && navigator.share) await navigator.share({ url }).catch(() => {});
+      else {
+        await navigator.clipboard.writeText(url).catch(() => {});
+        alert('リンクをコピーしました');
+      }
+      return;
+    }
+    if (action === 'duplicate') {
+      setModal({ type: 'compose', post });
+      return;
+    }
+    if (action === 'pin') {
+      if (active) {
+        await db.accounts.update(active.id, {
+          pinnedPostId: active.pinnedPostId === post.id ? undefined : post.id,
+        });
+        alert('固定を更新しました');
+      }
+      return;
+    }
+    if (action === 'archive') {
+      await db.posts.update(post.id, { archived: !post.archived });
+      alert(post.archived ? 'アーカイブから戻しました' : 'アーカイブしました');
+      return;
+    }
+    if (action === 'reply' || action === 'quote' || action === 'thread') {
+      setModal({ type: 'compose', post, targetId: action });
+      return;
+    }
+    setModal({
+      type: action === 'edit' ? 'editPost' : action === 'delete' ? 'deletePost' : action,
+      post,
+    } as Modal);
+  };
+  const toggle = async (kind: 'likes' | 'reposts' | 'bookmarks', post: Post) => {
+    if (!active) return;
+    try {
+      await toggleReaction(kind, active.id, post);
+    } catch (e) {
+      alert(String(e));
+    }
+  };
+  const renderPost = (post: Post) => (
+    <PostCard
+      key={post.id}
+      post={post}
+      accounts={accounts}
+      prefs={prefs}
+      activeId={active?.id ?? ''}
+      likes={likes}
+      reposts={reposts}
+      bookmarks={bookmarks}
+      onAction={handleAction}
+      onToggle={toggle}
+      onProfile={profile}
+    />
+  );
+  const visiblePosts = useMemo(() => {
+    const time = now();
+    let result = posts.filter(
+      (p) =>
+        (!p.scheduledAt || p.scheduledAt <= time) &&
+        !p.archived &&
+        !active?.blockedIds.includes(p.accountId) &&
+        !active?.mutedIds.includes(p.accountId),
+    );
+    if (page === 'home') {
+      if (homeTab === 'フォロー中')
+        result = result.filter(
+          (p) =>
+            p.accountId === active?.id ||
+            follows.some((f) => f.followerId === active?.id && f.followingId === p.accountId),
+        );
+      else if (homeTab !== 'おすすめ') {
+        const list = lists.find((l) => l.name === homeTab && l.accountId === active?.id);
+        if (list)
+          result = result.filter((p) =>
+            listMembers.some((m) => m.listId === list.id && m.accountId === p.accountId),
+          );
+      }
+    }
+    if (sort === 'old') result.sort((a, b) => a.createdAt - b.createdAt);
+    else if (sort === 'popular')
+      result.sort(
+        (a, b) => b.base.likes + b.sim.increments.likes - (a.base.likes + a.sim.increments.likes),
+      );
+    else if (sort === 'random') result.sort((a, b) => a.id.localeCompare(b.id));
+    return result;
+  }, [posts, page, homeTab, sort, active, follows, lists, listMembers]);
+  const trendCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of posts)
+      for (const match of p.body.matchAll(/#[\p{L}\p{N}_]+/gu))
+        map.set(match[0], (map.get(match[0]) ?? 0) + 1);
+    for (const t of trendsManual) map.set(t.name, t.count);
+    return [...map].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [posts, trendsManual]);
+  const searchResults = useMemo(() => {
+    const from = /\bfrom:(\d{4}-\d{2}-\d{2})/.exec(search)?.[1];
+    const to = /\bto:(\d{4}-\d{2}-\d{2})/.exec(search)?.[1];
+    const term = search
+      .replace(/\b(?:from|to):\d{4}-\d{2}-\d{2}/g, '')
+      .trim()
+      .toLowerCase();
+    let result = posts.filter(
+      (p) =>
+        (!term || p.body.toLowerCase().includes(term)) &&
+        (!from || p.createdAt >= new Date(from).getTime()) &&
+        (!to || p.createdAt < new Date(to).getTime() + 86400000) &&
+        (searchTab !== 'メディア' || p.mediaIds.length),
+    );
+    if (searchTab === '話題')
+      result = result.sort(
+        (a, b) => b.base.likes + b.sim.increments.likes - (a.base.likes + a.sim.increments.likes),
+      );
+    return result;
+  }, [posts, search, searchTab]);
+  const currentProfile = accounts.find((a) => a.id === (profileId || active?.id)) ?? active;
+  const detailPost = posts.find((p) => p.id === postId);
+  const unread = notifications.filter((n) => n.accountId === active?.id && !n.read).length;
+  if (dbError)
+    return (
+      <div className="empty">
+        <h2>{t('データを開けません')}</h2>
+        <p>{dbError}</p>
+        <p>{t('ブラウザの設定と空き容量を確認してください。')}</p>
+      </div>
+    );
+  if (accountLoaded === undefined) return <div className="empty">{t('読み込み中…')}</div>;
+  if (accountLoaded === 0)
+    return (
+      <FirstRun
+        onCreate={async (input) => {
+          try {
+            const a = await createAccount(input);
+            setActiveId(a.id);
+            alert('アカウントを作成しました');
+          } catch (e) {
+            alert(String(e instanceof Error ? e.message : e));
+          }
+        }}
+      />
+    );
+  return (
+    <div className="app">
+      <aside className="left">
+        <button className="logo" onClick={() => go('home')} aria-label={`Xmemo ${t('ホーム')}`}>
+          <img src="/icon.svg" width="34" height="34" alt="" />
+        </button>
+        <nav aria-label={t('メインナビゲーション')}>
+          {nav.map(({ page: item, label, icon: Icon }) => (
+            <button
+              key={item}
+              className={`nav-link ${page === item ? 'active' : ''}`}
+              onClick={() => (item === 'profile' ? profile(active?.id ?? '') : go(item))}
+              aria-label={t(label)}
+            >
+              <Icon />
+              <span>
+                {t(label)}
+                {item === 'notifications' && unread > 0 ? ` (${unread})` : ''}
+              </span>
+            </button>
+          ))}
+          <button className="nav-link" onClick={() => setSwitcher(!switcher)}>
+            <CircleEllipsis />
+            <span>{t('もっと見る')}</span>
+          </button>
+        </nav>
+        <button className="primary post-big" onClick={() => setModal({ type: 'compose' })}>
+          <Feather className="inline lg:hidden" />
+          <span>{t('ポストする')}</span>
+        </button>
+        <button className="account-switch" onClick={() => setSwitcher(!switcher)}>
+          <Avatar account={active} />
+          <span className="account-label" style={{ minWidth: 0, flex: 1 }}>
+            <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {active?.name}
+            </strong>
+            <span className="muted">@{active?.handle}</span>
+          </span>
+          <MoreHorizontal className="more" />
+        </button>
+        {switcher && (
+          <div className="popover" style={{ bottom: 65, left: 10 }}>
+            {accounts.map((a) => (
+              <button
+                key={a.id}
+                className="menu-item"
+                onClick={() => {
+                  setActiveId(a.id);
+                  setSwitcher(false);
+                  go('home');
+                }}
+              >
+                <Avatar account={a} size={30} />
+                {a.name}
+              </button>
+            ))}
+            <button
+              className="menu-item"
+              onClick={() => {
+                setSwitcher(false);
+                setModal({ type: 'account' });
+              }}
+            >
+              ＋ {t('アカウントを追加')}
+            </button>
+            <button
+              className="menu-item"
+              onClick={() => {
+                setSwitcher(false);
+                go('drafts');
+              }}
+            >
+              {t('下書き')}
+            </button>
+          </div>
+        )}
+      </aside>
+      <main className="center">
+        <header className="page-header">
+          <button
+            className="icon-button mobile-menu"
+            onClick={() => setDrawer(true)}
+            aria-label={t('メニュー')}
+          >
+            <Avatar account={active} size={30} />
+          </button>
+          {page === 'post' && (
+            <button className="icon-button" onClick={() => go('home')} aria-label={t('戻る')}>
+              <ArrowLeft />
+            </button>
+          )}
+          <span>
+            {page === 'profile'
+              ? currentProfile?.name
+              : page === 'post'
+                ? t('ポスト')
+                : page === 'drafts'
+                  ? t('下書き')
+                  : t(nav.find((n) => n.page === page)?.label ?? '')}
+          </span>
+        </header>
+        {page === 'home' && (
+          <>
+            <div className="tabs">
+              {[
+                'おすすめ',
+                'フォロー中',
+                ...lists.filter((l) => l.accountId === active?.id).map((l) => l.name),
+              ].map((tab) => (
+                <button
+                  className={`tab ${homeTab === tab ? 'selected' : ''}`}
+                  key={tab}
+                  onClick={() => setHomeTab(tab)}
+                >
+                  {t(tab)}
+                </button>
+              ))}
+            </div>
+            <Composer
+              account={active}
+              prefs={prefs}
+              onSubmit={(b, f, o) => submitPost(b, f, o)}
+              onDraft={async (body) => {
+                if (active) {
+                  await db.drafts.add({
+                    id: id(),
+                    accountId: active.id,
+                    body,
+                    mediaIds: [],
+                    updatedAt: now(),
+                  });
+                  alert('下書きに保存しました');
+                }
+              }}
+            />
+            <div
+              style={{
+                padding: '8px 16px',
+                borderBottom: '1px solid var(--border)',
+                textAlign: 'right',
+              }}
+            >
+              <label className="muted">
+                {t('表示順')}{' '}
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as typeof sort)}
+                  style={{ background: 'var(--bg)', color: 'var(--text)', border: 0 }}
+                >
+                  <option value="new">{t('新しい順')}</option>
+                  <option value="old">{t('古い順')}</option>
+                  <option value="popular">{t('人気順')}</option>
+                  <option value="random">{t('ランダム')}</option>
+                </select>
+              </label>
+            </div>
+            {visiblePosts.length ? (
+              visiblePosts.map(renderPost)
+            ) : (
+              <Empty
+                title={t('まだポストがありません')}
+                detail={t('最初のポストを作成すると、ここに表示されます。')}
+                action={() => setModal({ type: 'compose' })}
+                label={t('ポストする')}
+              />
+            )}
+            {posts.length >= limit && (
+              <button className="menu-item" onClick={() => setLimit(limit + 50)}>
+                {t('さらに読み込む')}
+              </button>
+            )}
+          </>
+        )}
+        {page === 'explore' && (
+          <>
+            <div style={{ padding: 12 }}>
+              <input
+                className="search"
+                aria-label={t('検索')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('検索')}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter' && active) {
+                    await db.searchHistory.add({
+                      id: id(),
+                      accountId: active.id,
+                      query: search,
+                      createdAt: now(),
+                    });
+                  }
+                }}
+              />
+            </div>
+            <div className="tabs">
+              {['話題', '最新', 'ユーザー', 'メディア'].map((tab) => (
+                <button
+                  key={tab}
+                  className={`tab ${searchTab === tab ? 'selected' : ''}`}
+                  onClick={() => setSearchTab(tab)}
+                >
+                  {t(tab)}
+                </button>
+              ))}
+            </div>
+            {search ? (
+              searchTab === 'ユーザー' ? (
+                accounts
+                  .filter((a) =>
+                    `${a.name} ${a.handle}`.toLowerCase().includes(search.toLowerCase()),
+                  )
+                  .map((a) => (
+                    <AccountRow
+                      key={a.id}
+                      account={a}
+                      onClick={() => profile(a.id)}
+                      active={active}
+                      follows={follows}
+                    />
+                  ))
+              ) : (
+                searchResults.map(renderPost)
+              )
+            ) : (
+              <>
+                <h2 style={{ padding: '12px 16px', fontSize: '1.3rem' }}>
+                  {t('ローカルのトレンド')}
+                </h2>
+                {trendCounts.length ? (
+                  trendCounts.map(([name, count]) => (
+                    <button key={name} className="menu-item" onClick={() => setSearch(name)}>
+                      {name} · {count} {t('件')}
+                    </button>
+                  ))
+                ) : (
+                  <Empty
+                    title={t('トレンドはまだありません')}
+                    detail={t('ローカル投稿のハッシュタグから生成されます。')}
+                  />
+                )}
+                <SearchHistory accountId={active?.id ?? ''} onSearch={setSearch} />
+              </>
+            )}
+          </>
+        )}
+        {page === 'notifications' && (
+          <>
+            <div className="tabs">
+              {['すべて', '認証済み', 'メンション'].map((tab) => (
+                <button
+                  key={tab}
+                  className={`tab ${notifTab === tab ? 'selected' : ''}`}
+                  onClick={() => setNotifTab(tab)}
+                >
+                  {t(tab)}
+                </button>
+              ))}
+            </div>
+            <button
+              className="menu-item"
+              onClick={() =>
+                db.notifications
+                  .where('accountId')
+                  .equals(active?.id ?? '')
+                  .modify({ read: true })
+              }
+            >
+              {t('すべて既読にする')}
+            </button>
+            {notifications
+              .filter(
+                (n) =>
+                  n.accountId === active?.id &&
+                  (notifTab === 'すべて' ||
+                    (notifTab === 'メンション' && n.type === 'mention') ||
+                    (notifTab === '認証済み' &&
+                      !!accounts.find((a) => a.id === n.actorId && a.badge !== 'none'))),
+              )
+              .sort((a, b) => b.createdAt - a.createdAt)
+              .map((n) => (
+                <div
+                  key={n.id}
+                  className="setting-row"
+                  style={{ background: n.read ? undefined : 'var(--hover)' }}
+                >
+                  <button
+                    style={{
+                      display: 'flex',
+                      gap: 12,
+                      alignItems: 'center',
+                      flex: 1,
+                      textAlign: 'left',
+                      border: 0,
+                      background: 'none',
+                      color: 'var(--text)',
+                    }}
+                    onClick={async () => {
+                      await db.notifications.update(n.id, { read: true });
+                      if (n.postId) {
+                        setPostId(n.postId);
+                        go('post');
+                      } else if (n.conversationId) go('messages');
+                    }}
+                  >
+                    <Avatar account={accounts.find((a) => a.id === n.actorId)} size={36} />
+                    <span>
+                      <strong>
+                        {accounts.find((a) => a.id === n.actorId)?.name ?? t('リマインダー')}
+                      </strong>{' '}
+                      ·{' '}
+                      {t(
+                        (
+                          {
+                            like: 'いいね',
+                            repost: 'リポスト',
+                            quote: '引用',
+                            reply: '返信',
+                            mention: 'メンション',
+                            follow: 'フォロー',
+                            dm: 'メッセージ',
+                            reminder: 'リマインダー',
+                          } as Record<string, string>
+                        )[n.type],
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    className="icon-button"
+                    aria-label={t('通知を削除')}
+                    onClick={() => db.notifications.delete(n.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            {!notifications.some((n) => n.accountId === active?.id) && (
+              <Empty
+                title={t('通知はまだありません')}
+                detail={t('ローカルアカウント間の操作がここに表示されます。')}
+              />
+            )}
+          </>
+        )}
+        {page === 'messages' && active && (
+          <MessagesPage active={active} accounts={accounts} alert={alert} />
+        )}
+        {page === 'bookmarks' && (
+          <>
+            <div style={{ padding: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button className="outline" onClick={() => setModal({ type: 'newFolder' })}>
+                {t('フォルダを作成')}
+              </button>
+              <button
+                className="outline"
+                onClick={() => setSelectedFolder('')}
+                aria-pressed={!selectedFolder}
+              >
+                {t('すべて')}
+              </button>
+              {folders
+                .filter((f) => f.accountId === active?.id)
+                .map((f) => (
+                  <button
+                    key={f.id}
+                    className="outline"
+                    onClick={() => setSelectedFolder(f.id)}
+                    aria-pressed={selectedFolder === f.id}
+                  >
+                    {f.name} ({bookmarks.filter((b) => b.folderId === f.id).length})
+                  </button>
+                ))}
+            </div>
+            {posts
+              .filter((p) =>
+                bookmarks.some(
+                  (b) =>
+                    b.accountId === active?.id &&
+                    b.postId === p.id &&
+                    (!selectedFolder || b.folderId === selectedFolder),
+                ),
+              )
+              .map(renderPost)}
+            {!bookmarks.some((b) => b.accountId === active?.id) && (
+              <Empty
+                title={t('ブックマークはまだありません')}
+                detail={t('保存したポストがここに表示されます。')}
+              />
+            )}
+          </>
+        )}
+        {page === 'lists' && (
+          <>
+            <div style={{ padding: 12 }}>
+              <button className="primary" onClick={() => setModal({ type: 'newList' })}>
+                {t('新しいリスト')}
+              </button>
+            </div>
+            {lists
+              .filter((l) => l.accountId === active?.id)
+              .map((l) => (
+                <div key={l.id} style={{ borderBottom: '1px solid var(--border)', padding: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <button
+                      style={{ fontWeight: 700 }}
+                      onClick={() => {
+                        setHomeTab(l.name);
+                        go('home');
+                      }}
+                    >
+                      {l.name}
+                    </button>
+                    <button
+                      className="outline"
+                      onClick={() => {
+                        if (confirm(t('リストを削除しますか？'))) db.lists.delete(l.id);
+                      }}
+                    >
+                      {t('削除')}
+                    </button>
+                  </div>
+                  <div className="help">{t('メンバー')}</div>
+                  {accounts
+                    .filter((a) => a.id !== active?.id)
+                    .map((a) => (
+                      <label key={a.id} style={{ display: 'inline-flex', gap: 4, marginRight: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={listMembers.some(
+                            (m) => m.listId === l.id && m.accountId === a.id,
+                          )}
+                          onChange={async () => {
+                            const existing = listMembers.find(
+                              (m) => m.listId === l.id && m.accountId === a.id,
+                            );
+                            if (existing) await db.listMembers.delete(existing.id);
+                            else
+                              await db.listMembers.add({ id: id(), listId: l.id, accountId: a.id });
+                          }}
+                        />
+                        {a.name}
+                      </label>
+                    ))}
+                </div>
+              ))}
+            {!lists.some((l) => l.accountId === active?.id) && (
+              <Empty
+                title={t('リストはまだありません')}
+                detail={t('リストを作成してタイムラインを整理できます。')}
+              />
+            )}
+          </>
+        )}
+        {page === 'profile' && currentProfile && (
+          <ProfileView
+            account={currentProfile}
+            accounts={accounts}
+            active={active}
+            posts={posts}
+            likes={likes}
+            follows={follows}
+            tab={profileTab}
+            setTab={setProfileTab}
+            renderPost={renderPost}
+            edit={() => setModal({ type: 'editProfile' })}
+            onFollow={async () => {
+              if (active) await toggleFollow(active.id, currentProfile.id);
+            }}
+          />
+        )}
+        {page === 'post' &&
+          (detailPost ? (
+            <>
+              {renderPost(detailPost)}
+              <div
+                style={{ padding: 16, borderBottom: '1px solid var(--border)' }}
+                className="help"
+              >
+                {t('手動設定値と自動シミュレーション値は実際のSNSの反応ではありません。')}{' '}
+                {t('自動増加')}: {t('いいね')} {detailPost.sim.increments.likes} · {t('表示回数')}{' '}
+                {detailPost.sim.increments.views}
+              </div>
+              <Composer
+                account={active}
+                prefs={prefs}
+                onSubmit={(b, f, o) => submitPost(b, f, o, { replyToId: detailPost.id })}
+                placeholder={t('返信をポスト')}
+              />
+              {posts
+                .filter(
+                  (p) =>
+                    p.replyToId === detailPost.id ||
+                    p.quoteId === detailPost.id ||
+                    (p.threadId === (detailPost.threadId ?? detailPost.id) &&
+                      p.id !== detailPost.id),
+                )
+                .map(renderPost)}
+            </>
+          ) : (
+            <Empty title={t('投稿が見つかりません')} detail={t('削除された可能性があります。')} />
+          ))}
+        {page === 'drafts' && (
+          <>
+            {drafts
+              .filter((d) => d.accountId === active?.id)
+              .map((d) => (
+                <div key={d.id} className="setting-row">
+                  <span>{d.body.slice(0, 80)}</span>
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      setModal({ type: 'compose', targetId: d.id });
+                    }}
+                  >
+                    {t('開く')}
+                  </button>
+                  <button className="outline" onClick={() => db.drafts.delete(d.id)}>
+                    {t('削除')}
+                  </button>
+                </div>
+              ))}
+            {!drafts.some((d) => d.accountId === active?.id) && (
+              <Empty title={t('下書きはありません')} detail={t('投稿の途中で保存できます。')} />
+            )}
+          </>
+        )}
+        {page === 'settings' && active && (
+          <SettingsPage
+            active={active}
+            accounts={accounts}
+            posts={posts}
+            reminders={reminders}
+            alert={alert}
+            openModal={setModal}
+          />
+        )}
+      </main>
+      <aside className="right">
+        <input
+          className="search"
+          placeholder={t('検索')}
+          aria-label={t('検索')}
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            if (e.target.value) go('explore');
+          }}
+        />
+        <div className="right-box">
+          <h2>{t('いまどうしてる？')}</h2>
+          {trendCounts.length ? (
+            trendCounts.slice(0, 5).map(([name, count]) => (
+              <button
+                className="right-row"
+                key={name}
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  textAlign: 'left',
+                  border: 0,
+                  background: 'none',
+                  color: 'var(--text)',
+                }}
+                onClick={() => {
+                  setSearch(name);
+                  go('explore');
+                }}
+              >
+                <small className="muted">{t('ローカルで話題')}</small>
+                <strong style={{ display: 'block' }}>{name}</strong>
+                <small className="muted">
+                  {count} {t('件のポスト')}
+                </small>
+              </button>
+            ))
+          ) : (
+            <div className="right-row muted">{t('投稿からトレンドを生成します')}</div>
+          )}
+        </div>
+        <div className="right-box">
+          <h2>{t('おすすめアカウント')}</h2>
+          {accounts
+            .filter((a) => a.id !== active?.id)
+            .slice(0, 3)
+            .map((a) => (
+              <AccountRow
+                key={a.id}
+                account={a}
+                onClick={() => profile(a.id)}
+                active={active}
+                follows={follows}
+              />
+            ))}
+        </div>
+        <div className="right-footer">
+          {t(
+            'Xmemoは非公式のローカルSNSシミュレーションです。Xと提携していません。データはこのブラウザ内に保存されます。',
+          )}
+        </div>
+      </aside>
+      <nav className="bottom-nav" aria-label={t('モバイルナビゲーション')}>
+        {nav
+          .filter((n) => ['home', 'explore', 'notifications', 'messages'].includes(n.page))
+          .map(({ page: item, label, icon: Icon }) => (
+            <button key={item} onClick={() => go(item)} aria-label={t(label)}>
+              <Icon />
+            </button>
+          ))}
+      </nav>
+      <button
+        className="fab"
+        onClick={() => setModal({ type: 'compose' })}
+        aria-label={t('ポストする')}
+      >
+        <Feather />
+      </button>
+      {drawer && (
+        <div
+          className="overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDrawer(false);
+          }}
+        >
+          <div className="modal" style={{ width: 280, minHeight: '100dvh', marginRight: 'auto' }}>
+            <button className="icon-button" onClick={() => setDrawer(false)}>
+              ×
+            </button>
+            <Avatar account={active} size={48} />
+            <strong>{active?.name}</strong>
+            <div className="muted">@{active?.handle}</div>
+            {nav.map(({ page: item, label, icon: Icon }) => (
+              <button
+                key={item}
+                className="nav-link"
+                onClick={() => (item === 'profile' ? profile(active?.id ?? '') : go(item))}
+              >
+                <Icon />
+                <span>{t(label)}</span>
+              </button>
+            ))}
+            <button
+              className="menu-item"
+              onClick={() => {
+                setDrawer(false);
+                setModal({ type: 'account' });
+              }}
+            >
+              {t('アカウントを追加')}
+            </button>
+            {accounts.map((a) => (
+              <button
+                className="menu-item"
+                key={a.id}
+                onClick={() => {
+                  setActiveId(a.id);
+                  go('home');
+                }}
+              >
+                {a.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {modal && active && (
+        <Dialog title={t(modalTitle(modal))} onClose={() => setModal(null)}>
+          <ModalContent
+            modal={modal}
+            active={active}
+            prefs={prefs}
+            drafts={drafts}
+            folders={folders}
+            alert={alert}
+            close={() => setModal(null)}
+            setActiveId={setActiveId}
+            submitPost={submitPost}
+          />
+        </Dialog>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+function modalTitle(modal: NonNullable<Modal>) {
+  return (
+    {
+      compose: 'ポストする',
+      account: 'アカウントを追加',
+      editProfile: 'プロフィールを編集',
+      editPost: '投稿を編集',
+      counts: 'エンゲージメントを編集',
+      datetime: '投稿日時を編集',
+      sim: '自動エンゲージメント設定',
+      deletePost: '投稿を削除',
+      deleteAccount: 'アカウントを削除',
+      newList: 'リストを作成',
+      newFolder: 'フォルダを作成',
+      reminder: 'リマインダー',
+      bookmarkFolder: 'フォルダに保存',
+      drafts: '下書き',
+      confirmClear: 'すべてのデータを削除',
+    } as Record<string, string>
+  )[modal.type];
+}
+function Empty({
+  title,
+  detail,
+  action,
+  label,
+}: {
+  title: string;
+  detail: string;
+  action?: () => void;
+  label?: string;
+}) {
+  return (
+    <div className="empty">
+      <h2>{title}</h2>
+      <p>{detail}</p>
+      {action && (
+        <button className="primary" onClick={action}>
+          {label}
+        </button>
+      )}
+    </div>
+  );
+}
+function FirstRun({
+  onCreate,
+}: {
+  onCreate: (input: {
+    name: string;
+    handle: string;
+    avatar?: File;
+    badge?: Account['badge'];
+    avatarShape?: Account['avatarShape'];
+    avatarRadius?: number;
+  }) => Promise<void>;
+}) {
+  const t = useT();
+  const [name, setName] = useState(''),
+    [handle, setHandle] = useState(''),
+    [avatar, setAvatar] = useState<File>(),
+    [badge, setBadge] = useState<Account['badge']>('none'),
+    [shape, setShape] = useState<Account['avatarShape']>('round');
+  return (
+    <div style={{ maxWidth: 440, margin: '8vh auto', padding: 24 }}>
+      <img src="/icon.svg" width="54" alt="Xmemo" />
+      <h1 style={{ fontSize: '2rem', fontWeight: 800, margin: '20px 0 8px' }}>
+        {t('Xmemoへようこそ')}
+      </h1>
+      <p className="help">
+        {t(
+          '非公式のローカルSNSシミュレーションです。データはこのブラウザ内に保存されます。ブラウザデータを削除すると失われる可能性があるため、定期的にバックアップしてください。ローカルアカウントは認証機能ではなく、同じブラウザを使う人なら切り替えられます。',
+        )}
+      </p>
+      <div className="field">
+        <label htmlFor="first-name">{t('表示名')}</label>
+        <input id="first-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+      </div>
+      <div className="field">
+        <label htmlFor="first-handle">{t('ユーザーID')}</label>
+        <input
+          id="first-handle"
+          value={handle}
+          onChange={(e) => setHandle(e.target.value)}
+          placeholder={t('半角英数字と _')}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="first-avatar">{t('プロフィール画像')}</label>
+        <input
+          id="first-avatar"
+          type="file"
+          accept="image/*"
+          onChange={(e) => setAvatar(e.target.files?.[0])}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="first-badge">{t('認証マーク（ローカル装飾）')}</label>
+        <select
+          id="first-badge"
+          value={badge}
+          onChange={(e) => setBadge(e.target.value as Account['badge'])}
+        >
+          <option value="none">{t('なし')}</option>
+          <option value="blue">{t('ブルー')}</option>
+          <option value="gold">{t('ゴールド')}</option>
+          <option value="gray">{t('グレー')}</option>
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="first-shape">{t('アイコン形状')}</label>
+        <select
+          id="first-shape"
+          value={shape}
+          onChange={(e) => setShape(e.target.value as Account['avatarShape'])}
+        >
+          <option value="round">{t('丸型')}</option>
+          <option value="square">{t('四角型')}</option>
+        </select>
+      </div>
+      <button
+        className="primary"
+        style={{ width: '100%', marginTop: 15 }}
+        disabled={!name || !handle}
+        onClick={() => onCreate({ name, handle, avatar, badge, avatarShape: shape })}
+      >
+        {t('アカウントを作成')}
+      </button>
+    </div>
+  );
+}
+function AccountRow({
+  account,
+  onClick,
+  active,
+  follows,
+}: {
+  account: Account;
+  onClick: () => void;
+  active?: Account;
+  follows: { followerId: string; followingId: string }[];
+}) {
+  const t = useT();
+  return (
+    <div className="right-row" style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
+      <Avatar account={account} size={38} onClick={onClick} />
+      <button
+        onClick={onClick}
+        style={{
+          border: 0,
+          background: 'none',
+          textAlign: 'left',
+          color: 'var(--text)',
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        <strong>
+          {account.name}
+          <BadgeMark account={account} />
+        </strong>
+        <span className="muted" style={{ display: 'block' }}>
+          @{account.handle}
+        </span>
+      </button>
+      {active && active.id !== account.id && (
+        <button className="outline" onClick={() => toggleFollow(active.id, account.id)}>
+          {t(
+            follows.some((f) => f.followerId === active.id && f.followingId === account.id)
+              ? 'フォロー中'
+              : 'フォロー',
+          )}
+        </button>
+      )}
+    </div>
+  );
+}
+function SearchHistory({
+  accountId,
+  onSearch,
+}: {
+  accountId: string;
+  onSearch: (s: string) => void;
+}) {
+  const t = useT();
+  const history =
+    useLiveQuery(
+      () => db.searchHistory.where('accountId').equals(accountId).reverse().limit(6).toArray(),
+      [accountId],
+    ) ?? [];
+  return history.length ? (
+    <div>
+      <div className="setting-row">
+        <strong>{t('最近の検索')}</strong>
+        <button
+          className="outline"
+          onClick={() => db.searchHistory.where('accountId').equals(accountId).delete()}
+        >
+          {t('消去')}
+        </button>
+      </div>
+      {history.map((h) => (
+        <button key={h.id} className="menu-item" onClick={() => onSearch(h.query)}>
+          {h.query}
+        </button>
+      ))}
+    </div>
+  ) : null;
+}
+function ProfileView({
+  account,
+  accounts,
+  active,
+  posts,
+  likes,
+  follows,
+  tab,
+  setTab,
+  renderPost,
+  edit,
+  onFollow,
+}: {
+  account: Account;
+  accounts: Account[];
+  active?: Account;
+  posts: Post[];
+  likes: { accountId: string; postId: string }[];
+  follows: { followerId: string; followingId: string }[];
+  tab: string;
+  setTab: (v: string) => void;
+  renderPost: (p: Post) => React.ReactNode;
+  edit: () => void;
+  onFollow: () => void;
+}) {
+  const t = useT();
+  const language = useUI((state) => state.prefs.language);
+  const [followList, setFollowList] = useState<'following' | 'followers' | ''>('');
+  const [headerUrl, setHeaderUrl] = useState('');
+  const media = useLiveQuery(
+    () => (account.headerMediaId ? db.media.get(account.headerMediaId) : undefined),
+    [account.headerMediaId],
+  );
+  useEffect(() => {
+    if (!media) return;
+    const url = URL.createObjectURL(media.blob);
+    setHeaderUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [media]);
+  const own = active?.id === account.id;
+  const selected = posts.filter((p) =>
+    tab === 'いいね'
+      ? likes.some((l) => l.accountId === account.id && l.postId === p.id)
+      : p.accountId === account.id &&
+        (tab === 'ポスト'
+          ? !p.replyToId
+          : tab === '返信'
+            ? !!p.replyToId
+            : tab === 'メディア'
+              ? p.mediaIds.length > 0
+              : account.pinnedPostId === p.id),
+  );
+  if (tab === 'ポスト' && account.pinnedPostId)
+    selected.sort(
+      (a, b) => Number(b.id === account.pinnedPostId) - Number(a.id === account.pinnedPostId),
+    );
+  return (
+    <>
+      <div className="profile-header">
+        {headerUrl && <img src={headerUrl} alt={t('ヘッダー')} />}
+      </div>
+      <div className="profile-info">
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <Avatar account={account} size={76} />
+          <button className="outline" onClick={own ? edit : onFollow}>
+            {t(
+              own
+                ? 'プロフィールを編集'
+                : follows.some((f) => f.followerId === active?.id && f.followingId === account.id)
+                  ? 'フォロー解除'
+                  : 'フォロー',
+            )}
+          </button>
+        </div>
+        <h2 style={{ fontSize: '1.3rem', fontWeight: 700, margin: '10px 0 0' }}>
+          {account.name}
+          <BadgeMark account={account} />
+        </h2>
+        <div className="muted">@{account.handle}</div>
+        <p>{account.bio}</p>
+        <div className="muted">
+          {account.location}{' '}
+          {safeUrl(account.website) && (
+            <a href={safeUrl(account.website)} target="_blank" rel="noopener noreferrer">
+              {account.website}
+            </a>
+          )}
+        </div>
+        <div className="muted" style={{ marginTop: 8 }}>
+          {t('登録日')}{' '}
+          {new Date(account.createdAt).toLocaleDateString(language === 'ja' ? 'ja-JP' : 'en-US')}
+        </div>
+        {account.birthday && (
+          <div className="muted">
+            {t('誕生日')} {account.birthday}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 20, marginTop: 12 }}>
+          <button onClick={() => setFollowList('following')}>
+            <strong>
+              {(account.followingBase ?? 0) +
+                follows.filter((f) => f.followerId === account.id).length}
+            </strong>{' '}
+            {t('フォロー中')}
+          </button>
+          <button onClick={() => setFollowList('followers')}>
+            <strong>
+              {(account.followersBase ?? 0) +
+                follows.filter((f) => f.followingId === account.id).length}
+            </strong>{' '}
+            {t('フォロワー')}
+          </button>
+        </div>
+      </div>
+      {!own && active && (
+        <div style={{ display: 'flex', gap: 8, padding: '0 16px 12px' }}>
+          <button
+            className="outline"
+            onClick={() =>
+              db.accounts.update(active.id, {
+                mutedIds: active.mutedIds.includes(account.id)
+                  ? active.mutedIds.filter((x) => x !== account.id)
+                  : [...active.mutedIds, account.id],
+              })
+            }
+          >
+            {t(active.mutedIds.includes(account.id) ? 'ミュート解除' : 'ミュート')}
+          </button>
+          <button
+            className="outline"
+            onClick={() =>
+              db.accounts.update(active.id, {
+                blockedIds: active.blockedIds.includes(account.id)
+                  ? active.blockedIds.filter((x) => x !== account.id)
+                  : [...active.blockedIds, account.id],
+              })
+            }
+          >
+            {t(active.blockedIds.includes(account.id) ? 'ブロック解除' : 'ブロック')}
+          </button>
+        </div>
+      )}
+      <div className="tabs profile-tabs">
+        {['ポスト', '返信', 'ハイライト', 'メディア', 'いいね'].map((tabLabel) => (
+          <button
+            key={tabLabel}
+            className={`tab ${tab === tabLabel ? 'selected' : ''}`}
+            onClick={() => setTab(tabLabel)}
+          >
+            {t(tabLabel)}
+          </button>
+        ))}
+      </div>
+      {selected.map((post) => (
+        <div key={post.id}>
+          {tab === 'ポスト' && account.pinnedPostId === post.id && (
+            <div
+              className="help"
+              style={{ padding: '8px 16px 0 72px', display: 'flex', gap: 6, alignItems: 'center' }}
+            >
+              <Pin size={14} /> {t('固定済み')}
+            </div>
+          )}
+          {renderPost(post)}
+        </div>
+      ))}
+      {!selected.length && (
+        <Empty
+          title={t('ここにはまだ何もありません')}
+          detail={t('このタブに表示する投稿がありません。')}
+        />
+      )}
+      {followList && (
+        <Dialog
+          title={t(followList === 'following' ? 'フォロー中' : 'フォロワー')}
+          onClose={() => setFollowList('')}
+        >
+          {follows
+            .filter((f) =>
+              followList === 'following'
+                ? f.followerId === account.id
+                : f.followingId === account.id,
+            )
+            .map((f) => {
+              const person = accounts.find(
+                (a) => a.id === (followList === 'following' ? f.followingId : f.followerId),
+              );
+              return person ? (
+                <div className="setting-row" key={person.id}>
+                  <Avatar account={person} />
+                  <span style={{ flex: 1 }}>
+                    {person.name} <span className="muted">@{person.handle}</span>
+                  </span>
+                  <BadgeMark account={person} />
+                </div>
+              ) : null;
+            })}
+        </Dialog>
+      )}
+    </>
+  );
+}

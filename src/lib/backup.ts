@@ -1,0 +1,391 @@
+import JSZip from 'jszip';
+import { z } from 'zod';
+import { db } from './db';
+import { defaultPrefs, id } from './model';
+const tableNames = [
+  'accounts',
+  'posts',
+  'media',
+  'likes',
+  'reposts',
+  'bookmarks',
+  'bookmarkFolders',
+  'follows',
+  'conversations',
+  'conversationMembers',
+  'messages',
+  'messageReactions',
+  'notifications',
+  'drafts',
+  'polls',
+  'pollVotes',
+  'lists',
+  'listMembers',
+  'trends',
+  'settings',
+  'reminders',
+  'searchHistory',
+] as const;
+const dataSchema = z.record(z.string(), z.array(z.object({ id: z.string().min(1) }).passthrough()));
+const ruleSchema = z.object({
+  enabled: z.boolean(),
+  minInterval: z.number().int().nonnegative(),
+  maxInterval: z.number().int().nonnegative(),
+  minTarget: z.number().int().nonnegative(),
+  maxTarget: z.number().int().nonnegative(),
+  duration: z.number().int().nonnegative(),
+  delay: z.number().int().nonnegative(),
+});
+const rulesSchema = z.object({
+  likes: ruleSchema,
+  replies: ruleSchema,
+  reposts: ruleSchema,
+  quotes: ruleSchema,
+  bookmarks: ruleSchema,
+  views: ruleSchema,
+});
+const prefsSchema = z.object({
+  theme: z.enum(['light', 'dim', 'black']),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  fontScale: z.number().min(0.8).max(1.25),
+  language: z.enum(['ja', 'en']),
+  syncSystem: z.boolean(),
+  maxPostLength: z.number().int().positive(),
+  catchUp: z.enum(['immediate', 'gradual', 'foreground']),
+  simMode: z.enum(['off', 'slow', 'normal', 'fast', 'buzz', 'random', 'custom']),
+  customRules: rulesSchema.optional(),
+});
+const uiSchema = z.object({ activeId: z.string(), prefs: prefsSchema });
+const manifestSchema = z.object({
+  schemaVersion: z.literal(4),
+  exportedAt: z.number(),
+  scope: z.enum(['all', 'account']),
+  accountId: z.string().optional(),
+  ui: uiSchema.optional(),
+});
+const countsSchema = z.object({
+  likes: z.number().int().nonnegative(),
+  replies: z.number().int().nonnegative(),
+  reposts: z.number().int().nonnegative(),
+  quotes: z.number().int().nonnegative(),
+  bookmarks: z.number().int().nonnegative(),
+  views: z.number().int().nonnegative(),
+});
+const accountSchema = z
+  .object({
+    id: z.string(),
+    handle: z.string().regex(/^[a-z0-9_]{1,20}$/),
+    name: z.string(),
+    badge: z.enum(['none', 'blue', 'gold', 'gray']),
+    avatarShape: z.enum(['round', 'square']),
+    avatarRadius: z.number().min(0).max(100),
+    simMode: prefsSchema.shape.simMode.optional(),
+    simRules: rulesSchema.optional(),
+  })
+  .passthrough();
+const postSchema = z
+  .object({
+    id: z.string(),
+    accountId: z.string(),
+    body: z.string(),
+    createdAt: z.number(),
+    mediaIds: z.array(z.string()),
+    base: countsSchema,
+    sim: z
+      .object({
+        enabled: z.boolean(),
+        status: z.enum(['running', 'paused', 'stopped']),
+        startedAt: z.number(),
+        updatedAt: z.number(),
+        nextAt: z.record(z.string(), z.number()),
+        increments: countsSchema,
+        targets: countsSchema,
+        seed: z.number(),
+        rules: rulesSchema,
+      })
+      .passthrough(),
+  })
+  .passthrough();
+const mediaSchema = z
+  .object({
+    id: z.string(),
+    ownerId: z.string(),
+    mime: z.string().regex(/^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm))$/),
+    name: z.string(),
+  })
+  .passthrough();
+const references: Record<string, Record<string, string>> = {
+  accounts: {
+    pinnedPostId: 'posts',
+    avatarMediaId: 'media',
+    headerMediaId: 'media',
+    mutedIds: 'accounts',
+    blockedIds: 'accounts',
+  },
+  posts: {
+    accountId: 'accounts',
+    replyToId: 'posts',
+    quoteId: 'posts',
+    threadId: 'posts',
+    mediaIds: 'media',
+    pollId: 'polls',
+  },
+  media: { ownerId: 'accounts', postId: 'posts', messageId: 'messages' },
+  likes: { accountId: 'accounts', postId: 'posts' },
+  reposts: { accountId: 'accounts', postId: 'posts' },
+  bookmarks: { accountId: 'accounts', postId: 'posts', folderId: 'bookmarkFolders' },
+  bookmarkFolders: { accountId: 'accounts' },
+  follows: { followerId: 'accounts', followingId: 'accounts' },
+  conversations: { mutedBy: 'accounts', deletedBy: 'accounts' },
+  conversationMembers: { conversationId: 'conversations', accountId: 'accounts' },
+  messages: {
+    conversationId: 'conversations',
+    senderId: 'accounts',
+    mediaIds: 'media',
+    replyToId: 'messages',
+  },
+  messageReactions: { messageId: 'messages', accountId: 'accounts' },
+  notifications: {
+    accountId: 'accounts',
+    actorId: 'accounts',
+    postId: 'posts',
+    conversationId: 'conversations',
+  },
+  drafts: { accountId: 'accounts', mediaIds: 'media' },
+  polls: { postId: 'posts' },
+  pollVotes: { pollId: 'polls', accountId: 'accounts' },
+  lists: { accountId: 'accounts' },
+  listMembers: { listId: 'lists', accountId: 'accounts' },
+  reminders: { accountId: 'accounts', postId: 'posts' },
+  searchHistory: { accountId: 'accounts' },
+};
+function validateReferences(data: Record<string, Record<string, unknown>[]>) {
+  const ids = new Set<string>();
+  const byTable = Object.fromEntries(
+    tableNames.map((name) => [name, new Set(data[name].map((record) => String(record.id)))]),
+  ) as Record<string, Set<string>>;
+  for (const name of tableNames)
+    for (const record of data[name]) {
+      const recordId = String(record.id);
+      if (ids.has(recordId)) throw new Error('バックアップ内でIDが重複しています。');
+      ids.add(recordId);
+      for (const [field, table] of Object.entries(references[name] ?? {})) {
+        const value = record[field];
+        if (value == null) continue;
+        const values = Array.isArray(value) ? value : [value];
+        if (values.some((ref) => typeof ref !== 'string' || !byTable[table].has(ref)))
+          throw new Error(`${name}.${field} の参照先がありません。`);
+      }
+    }
+}
+function storedUI() {
+  if (typeof localStorage === 'undefined') return undefined;
+  try {
+    const raw = JSON.parse(localStorage.getItem('xmemo-ui') ?? 'null') as {
+      state?: unknown;
+    } | null;
+    const parsed = uiSchema.safeParse(raw?.state);
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export async function exportBackup(accountId?: string) {
+  const zip = new JSZip();
+  const data: Record<string, Record<string, unknown>[]> = {};
+  const ownPostIds = new Set(
+    accountId ? await db.posts.where('accountId').equals(accountId).primaryKeys() : [],
+  );
+  const ownPollIds = new Set(
+    accountId
+      ? (await db.polls.toArray())
+          .filter((poll) => ownPostIds.has(poll.postId))
+          .map((poll) => poll.id)
+      : [],
+  );
+  const ownListIds = new Set(
+    accountId ? await db.lists.where('accountId').equals(accountId).primaryKeys() : [],
+  );
+  for (const name of tableNames) {
+    const records = (await db.table(name).toArray()) as Record<string, unknown>[];
+    let selected = records;
+    if (accountId) {
+      if (name === 'accounts')
+        selected = records
+          .filter((r) => r.id === accountId)
+          .map((r) => ({
+            ...r,
+            mutedIds: [],
+            blockedIds: [],
+          }));
+      else if (name === 'posts')
+        selected = records
+          .filter((r) => r.accountId === accountId)
+          .map((r) => ({
+            ...r,
+            replyToId: ownPostIds.has(String(r.replyToId)) ? r.replyToId : undefined,
+            quoteId: ownPostIds.has(String(r.quoteId)) ? r.quoteId : undefined,
+            threadId: ownPostIds.has(String(r.threadId)) ? r.threadId : undefined,
+          }));
+      else if (name === 'media')
+        selected = records.filter((r) => r.ownerId === accountId && !r.messageId);
+      else if (name === 'polls') selected = records.filter((r) => ownPostIds.has(String(r.postId)));
+      else if (name === 'pollVotes')
+        selected = records.filter(
+          (r) => r.accountId === accountId && ownPollIds.has(String(r.pollId)),
+        );
+      else if (name === 'listMembers')
+        selected = records.filter(
+          (r) => ownListIds.has(String(r.listId)) && r.accountId === accountId,
+        );
+      else if (['likes', 'reposts', 'bookmarks', 'reminders'].includes(name))
+        selected = records.filter(
+          (r) => r.accountId === accountId && ownPostIds.has(String(r.postId)),
+        );
+      else if (['drafts', 'bookmarkFolders', 'lists', 'searchHistory'].includes(name))
+        selected = records.filter((r) => r.accountId === accountId);
+      else if (name === 'notifications')
+        selected = records
+          .filter(
+            (r) =>
+              r.accountId === accountId &&
+              !r.conversationId &&
+              (!r.postId || ownPostIds.has(String(r.postId))),
+          )
+          .map((r) => ({ ...r, actorId: r.actorId === accountId ? r.actorId : undefined }));
+      else selected = [];
+    }
+    if (name === 'media')
+      for (const record of selected) {
+        zip.file(`media/${record.id}`, record.blob as Blob);
+        delete record.blob;
+      }
+    data[name] = selected;
+  }
+  zip.file(
+    'manifest.json',
+    JSON.stringify({
+      schemaVersion: 4,
+      exportedAt: Date.now(),
+      scope: accountId ? 'account' : 'all',
+      accountId,
+      ui: accountId ? undefined : storedUI(),
+    }),
+  );
+  zip.file('data.json', JSON.stringify(data));
+  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+export function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+export async function importBackup(file: File, mode: 'replace' | 'merge') {
+  if (file.size > 500 * 1024 * 1024) throw new Error('バックアップは500MB以下にしてください。');
+  const zip = await JSZip.loadAsync(file);
+  const manifestFile = zip.file('manifest.json'),
+    dataFile = zip.file('data.json');
+  if (!manifestFile || !dataFile) throw new Error('バックアップ形式が正しくありません。');
+  const manifest = manifestSchema.parse(JSON.parse(await manifestFile.async('string')));
+  const raw = dataSchema.parse(JSON.parse(await dataFile.async('string')));
+  if (Object.keys(raw).some((name) => !tableNames.includes(name as (typeof tableNames)[number])))
+    throw new Error('未知のテーブルが含まれています。');
+  const data: Record<string, Record<string, unknown>[]> = {};
+  for (const name of tableNames) data[name] = (raw[name] ?? []) as Record<string, unknown>[];
+  for (const account of data.accounts) accountSchema.parse(account);
+  for (const post of data.posts) postSchema.parse(post);
+  for (const media of data.media) mediaSchema.parse(media);
+  validateReferences(data);
+  for (const media of data.media) {
+    const entry = zip.file(`media/${media.id}`);
+    if (!entry) throw new Error('メディアファイルがありません。');
+    media.blob = await entry.async('blob');
+    if ((media.blob as Blob).size > 30 * 1024 * 1024)
+      throw new Error('メディアが30MBを超えています。');
+  }
+  if (mode === 'merge') {
+    const map = new Map<string, string>();
+    for (const name of tableNames)
+      for (const record of data[name]) map.set(String(record.id), id());
+    const keys = [
+      'accountId',
+      'ownerId',
+      'postId',
+      'messageId',
+      'folderId',
+      'followerId',
+      'followingId',
+      'conversationId',
+      'senderId',
+      'actorId',
+      'replyToId',
+      'quoteId',
+      'threadId',
+      'pollId',
+      'listId',
+      'pinnedPostId',
+      'avatarMediaId',
+      'headerMediaId',
+    ];
+    for (const name of tableNames)
+      for (const record of data[name]) {
+        record.id = map.get(String(record.id))!;
+        for (const key of keys)
+          if (typeof record[key] === 'string' && map.has(record[key] as string))
+            record[key] = map.get(record[key] as string);
+        for (const key of ['mediaIds', 'mutedIds', 'blockedIds', 'deletedBy'])
+          if (Array.isArray(record[key]))
+            record[key] = (record[key] as string[]).map((value) => map.get(value) ?? value);
+      }
+    const existing = new Set((await db.accounts.toArray()).map((a) => a.handle));
+    for (const account of data.accounts) {
+      let handle = String(account.handle);
+      let suffix = 1;
+      while (existing.has(handle)) {
+        handle = `${String(account.handle).slice(0, 15)}_${suffix++}`;
+      }
+      account.handle = handle;
+      existing.add(handle);
+    }
+    data.settings = [];
+  }
+  await db.transaction(
+    'rw',
+    tableNames.map((name) => db.table(name)),
+    async () => {
+      if (mode === 'replace') for (const name of tableNames) await db.table(name).clear();
+      for (const name of tableNames)
+        if (data[name].length) await db.table(name).bulkAdd(data[name]);
+    },
+  );
+  if (mode === 'replace' && typeof localStorage !== 'undefined') {
+    const activeId =
+      manifest.scope === 'all' &&
+      data.accounts.some((account) => account.id === manifest.ui?.activeId)
+        ? manifest.ui!.activeId
+        : String(data.accounts[0]?.id ?? '');
+    localStorage.setItem(
+      'xmemo-ui',
+      JSON.stringify({
+        state: { activeId, prefs: manifest.ui?.prefs ?? storedUI()?.prefs ?? defaultPrefs },
+        version: 0,
+      }),
+    );
+  }
+  return manifest;
+}
+export async function exportNotes(accountId: string, format: 'md' | 'txt') {
+  const posts = await db.posts.where('accountId').equals(accountId).toArray();
+  const content = posts
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((p) =>
+      format === 'md'
+        ? `## ${new Date(p.createdAt).toISOString()}\n\n${p.body}\n`
+        : `${new Date(p.createdAt).toLocaleString()}\n${p.body}\n`,
+    )
+    .join('\n---\n');
+  downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), `xmemo-notes.${format}`);
+}
