@@ -12,9 +12,8 @@ import type { Account, FollowerMode, FollowerRules, FollowerState, Post } from '
 import { formatExactCount } from '@/lib/actions';
 import { useUI } from '@/lib/store';
 import { useT } from '@/lib/i18n';
+import { SIM_MODES, pickRandomMode } from '@/lib/modes';
 
-const modes: FollowerMode[] = ['off', 'slow', 'normal', 'fast', 'buzz', 'random', 'custom'];
-const names = ['OFF', 'ゆっくり', '通常', '高速', 'バズ', 'ランダム', 'カスタム'];
 const fields: { key: keyof FollowerRules; label: string; max?: number; step?: number }[] = [
   { key: 'acquisitionChance', label: 'フォロワー獲得確率', max: 1, step: 0.01 },
   { key: 'minInterval', label: '最小増加間隔（秒）' },
@@ -34,6 +33,7 @@ export function FollowerSettings({
   alert: (message: string) => void;
 }) {
   const t = useT();
+  const language = useUI((s) => s.prefs.language);
   const [state, setState] = useState(account.followerSim ?? createFollowerState());
   useEffect(() => setState(account.followerSim ?? createFollowerState()), [account.followerSim]);
   const [draft, setDraft] = useState(state.customRules ?? makeFollowerRules('normal'));
@@ -44,9 +44,7 @@ export function FollowerSettings({
       if (!latest) return;
       const current = latest.followerSim ?? createFollowerState();
       const randomMode =
-        change.mode === 'random'
-          ? (['slow', 'normal', 'fast', 'buzz'] as const)[Math.floor(Math.random() * 4)]
-          : current.randomMode;
+        change.mode === 'random' ? pickRandomMode(Math.random()) : current.randomMode;
       await db.accounts.update(account.id, {
         followerSim: { ...current, ...change, randomMode, updatedAt: Date.now() },
       });
@@ -82,9 +80,9 @@ export function FollowerSettings({
             update({ mode: e.target.value as FollowerMode, nextAt: Date.now() + 1000 })
           }
         >
-          {modes.map((mode, i) => (
-            <option key={mode} value={mode}>
-              {t(names[i])}
+          {SIM_MODES.map((mode) => (
+            <option key={mode.id} value={mode.id}>
+              {mode[language]}
             </option>
           ))}
         </select>

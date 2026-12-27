@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
-import { makeRules } from './simulation-rules';
+import { makeRules, upgradeLegacySimulation } from './simulation-rules';
 import { createFollowerState } from './follower-rules';
+import { parseMode } from './modes';
 import { zeroCounts } from './model';
 import type {
   Account,
@@ -177,6 +178,33 @@ export class XmemoDB extends Dexie {
           .toCollection()
           .modify((account) => {
             account.followerSim ??= createFollowerState();
+          });
+      });
+    this.version(7)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table<Post, string>('posts')
+          .toCollection()
+          .modify((post) => {
+            if (post.sim) upgradeLegacySimulation(post.sim);
+          });
+      });
+    this.version(8)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table<Account, string>('accounts')
+          .toCollection()
+          .modify((account) => {
+            if (account.simMode !== undefined) account.simMode = parseMode(account.simMode);
+            if (account.followerSim) {
+              account.followerSim.mode = parseMode(account.followerSim.mode);
+              account.followerSim.effectiveMode = parseMode(account.followerSim.effectiveMode);
+              account.followerSim.randomMode = parseMode(
+                account.followerSim.randomMode,
+              ) as typeof account.followerSim.randomMode;
+            }
           });
       });
   }

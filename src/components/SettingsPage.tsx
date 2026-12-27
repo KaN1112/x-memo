@@ -10,6 +10,7 @@ import { useT } from '@/lib/i18n';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import type { Modal } from './App';
 import { SimRulesEditor } from './SimRulesEditor';
+import { SIM_MODES } from '@/lib/modes';
 import { FollowerAnalytics, FollowerSettings } from './FollowerSettings';
 const sections = [
   'アカウント',
@@ -27,8 +28,6 @@ const sections = [
   'ストレージ',
   'Xmemoについて',
 ];
-const simModes: SimMode[] = ['off', 'slow', 'normal', 'fast', 'buzz', 'random', 'custom'];
-const simNames = ['OFF', 'ゆっくり', '通常', '高速', 'バズ', 'ランダム', 'カスタム'];
 export function SettingsPage({
   active,
   accounts,
@@ -319,9 +318,9 @@ export function SettingsPage({
                 value={prefs.simMode}
                 onChange={(e) => setPrefs({ simMode: e.target.value as SimMode })}
               >
-                {simModes.map((m, i) => (
-                  <option key={m} value={m}>
-                    {t(simNames[i])}
+                {SIM_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m[prefs.language]}
                   </option>
                 ))}
               </select>,
@@ -330,14 +329,17 @@ export function SettingsPage({
               'このアカウントのモード',
               '新しい投稿に適用します。',
               <select
-                value={active.simMode ?? prefs.simMode}
+                value={active.simMode ?? 'inherit'}
                 onChange={(e) =>
-                  db.accounts.update(active.id, { simMode: e.target.value as SimMode })
+                  db.accounts.update(active.id, {
+                    simMode: e.target.value === 'inherit' ? undefined : (e.target.value as SimMode),
+                  })
                 }
               >
-                {simModes.map((m, i) => (
-                  <option key={m} value={m}>
-                    {t(simNames[i])}
+                <option value="inherit">{t('共通設定を継承')}</option>
+                {SIM_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m[prefs.language]}
                   </option>
                 ))}
               </select>,

@@ -15,6 +15,8 @@ export interface FollowerCandidate {
   score: number;
   createdAt: number;
   trend: Post['sim']['trend'];
+  mode?: Post['sim']['actualMode'];
+  followerTarget?: number;
 }
 
 function roll(state: FollowerState): number {
@@ -69,12 +71,22 @@ export function advanceFollowerState(
   state.rules = rules;
   state.effectiveMode = mode;
   const elapsed = Math.max(1, (time - state.updatedAt) / 1000);
-  const weighted: { postId: string; chance: number }[] = [];
+  const weighted: { postId: string; chance: number; cap: number; mega: boolean }[] = [];
   let miss = 1;
   const currentCount = displayedFollowerCount({ ...account, followerSim: state }, localFollows);
   for (const candidate of candidates) {
     const age = Math.max(0, time - candidate.createdAt) / 1000;
-    if (age > rules.duration || (state.earnedByPost[candidate.postId] ?? 0) >= rules.maxPerPost)
+    const mega = candidate.mode === 'mega_viral';
+    const cap = Math.min(
+      mode === 'custom' ? rules.maxPerPost : mega ? 50_000 : rules.maxPerPost,
+      candidate.followerTarget && candidate.followerTarget > 0
+        ? candidate.followerTarget
+        : Infinity,
+    );
+    if (
+      age > (mega ? Math.max(rules.duration, 3 * 86400) : rules.duration) ||
+      (state.earnedByPost[candidate.postId] ?? 0) >= cap
+    )
       continue;
     const delta = Math.max(0, candidate.score - (state.observedScores[candidate.postId] ?? 0));
     state.observedScores[candidate.postId] = candidate.score;
@@ -84,29 +96,45 @@ export function advanceFollowerState(
     const ageFactor = Math.max(0.08, 1 - age / Math.max(1, rules.duration));
     const audienceFactor = 1 / (1 + Math.log10(currentCount + 1) / 8);
     const chance = Math.min(
-      0.95,
+      mega ? 0.99 : 0.95,
       rules.acquisitionChance *
         rules.coupling *
         quality *
         velocity *
         ageFactor *
         audienceFactor *
-        trendWeight[candidate.trend],
+        trendWeight[candidate.trend] *
+        (mega ? 3 : 1),
     );
     if (chance > 0) {
-      weighted.push({ postId: candidate.postId, chance });
+      weighted.push({ postId: candidate.postId, chance, cap, mega });
       miss *= 1 - chance;
     }
   }
   let event: FollowerEvent | undefined;
-  if (mode !== 'off' && dailyGain < rules.maxPerDay && weighted.length && roll(state) < 1 - miss) {
+  const dayLimit =
+    weighted.some((item) => item.mega) && mode !== 'custom'
+      ? Math.max(rules.maxPerDay, 50_000)
+      : rules.maxPerDay;
+  if (mode !== 'off' && dailyGain < dayLimit && weighted.length && roll(state) < 1 - miss) {
     const sum = weighted.reduce((total, item) => total + item.chance, 0);
     let pick = roll(state) * sum;
     const selected =
       weighted.find((item) => (pick -= item.chance) <= 0) ?? weighted[weighted.length - 1];
-    state.increments += 1;
-    state.earnedByPost[selected.postId] = (state.earnedByPost[selected.postId] ?? 0) + 1;
-    event = { id: id(), accountId: account.id, postId: selected.postId, delta: 1, createdAt: time };
+    const gain = Math.min(
+      selected.mega ? 1 + Math.floor(roll(state) * 5) : 1,
+      selected.cap - (state.earnedByPost[selected.postId] ?? 0),
+      dayLimit - dailyGain,
+    );
+    state.increments += gain;
+    state.earnedByPost[selected.postId] = (state.earnedByPost[selected.postId] ?? 0) + gain;
+    event = {
+      id: id(),
+      accountId: account.id,
+      postId: selected.postId,
+      delta: gain,
+      createdAt: time,
+    };
   } else if (
     mode !== 'off' &&
     rules.naturalDecrease &&
@@ -122,7 +150,11 @@ export function advanceFollowerState(
     (prefs.catchUp === 'foreground' || (!weighted.length && !rules.naturalDecrease)
       ? time
       : Math.min(time, state.nextAt)) +
-    Math.max(1, interval) * 1000;
+    Math.max(
+      1,
+      weighted.some((item) => item.mega) && mode !== 'custom' ? Math.min(interval, 1) : interval,
+    ) *
+      1000;
   state.updatedAt = time;
   return { account: { ...account, followerSim: state }, event };
 }
@@ -149,7 +181,7 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
           mode === 'custom'
             ? (account.followerSim.customRules ?? makeFollowerRules('normal'))
             : makeFollowerRules(mode);
-        const earliest = time - rules.duration * 1000;
+        const earliest = time - Math.max(rules.duration, 3 * 86400) * 1000;
         const posts =
           mode === 'off'
             ? []
@@ -160,6 +192,8 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
                   (post) =>
                     post.createdAt >= earliest &&
                     post.createdAt <= time &&
+                    (post.createdAt >= time - rules.duration * 1000 ||
+                      post.sim?.actualMode === 'mega_viral') &&
                     !post.archived &&
                     (!post.scheduledAt || post.scheduledAt <= time),
                 )
@@ -180,6 +214,8 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
           postId: post.id,
           createdAt: post.createdAt,
           trend: post.sim?.trend ?? 'average',
+          mode: post.sim?.actualMode,
+          followerTarget: post.sim?.followerTarget,
           score: engagementScore(post, {
             likes: countFor(likes, post.id),
             reposts: countFor(reposts, post.id),
@@ -194,7 +230,9 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
             .where('[accountId+createdAt]')
             .between([account.id, dayStart.getTime()], [account.id, time], true, true)
             .toArray()
-        ).filter((event) => event.delta > 0).length;
+        )
+          .filter((event) => event.delta > 0)
+          .reduce((sum, event) => sum + event.delta, 0);
         let current = account;
         const events: FollowerEvent[] = [];
         let gained = 0;
@@ -211,7 +249,7 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
           current = result.account;
           if (result.event) {
             events.push(result.event);
-            if (result.event.delta > 0) gained++;
+            if (result.event.delta > 0) gained += result.event.delta;
           }
           if (current.followerSim!.nextAt > time) break;
         }

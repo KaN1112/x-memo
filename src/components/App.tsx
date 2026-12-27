@@ -23,6 +23,12 @@ import {
   Check,
   ChevronDown,
   Plus,
+  Heart,
+  Repeat2,
+  MessageCircle,
+  AtSign,
+  UserPlus,
+  Quote,
 } from 'lucide-react';
 import { db } from '@/lib/db';
 import {
@@ -35,10 +41,19 @@ import {
 } from '@/lib/actions';
 import { runSimulationTick } from '@/lib/simulation';
 import { displayedFollowerCount } from '@/lib/follower-rules';
-import { type Account, type Post, id, now } from '@/lib/model';
+import { type Account, type Notification, type Post, id, now } from '@/lib/model';
 import { useUI } from '@/lib/store';
 import { tr, useT } from '@/lib/i18n';
-import { Avatar, BadgeMark, Composer, Dialog, PostCard, PostDetail, type PostAction } from './UI';
+import {
+  Avatar,
+  BadgeMark,
+  Composer,
+  Dialog,
+  PostCard,
+  PostDetail,
+  RichText,
+  type PostAction,
+} from './UI';
 import { ImageViewer } from './ImageViewer';
 import { ModalContent } from './Modals';
 import { SettingsPage } from './SettingsPage';
@@ -86,6 +101,20 @@ const nav: { page: Page; label: string; icon: typeof Home }[] = [
   { page: 'settings', label: '設定', icon: SettingsIcon },
 ];
 const EMPTY: never[] = [];
+function relativeNotificationTime(timestamp: number, language: 'ja' | 'en') {
+  const elapsed = Math.max(0, Date.now() - timestamp);
+  const [unit, amount] =
+    elapsed < 60_000
+      ? (['second', Math.floor(elapsed / 1000)] as const)
+      : elapsed < 3_600_000
+        ? (['minute', Math.floor(elapsed / 60_000)] as const)
+        : elapsed < 86_400_000
+          ? (['hour', Math.floor(elapsed / 3_600_000)] as const)
+          : (['day', Math.floor(elapsed / 86_400_000)] as const);
+  return new Intl.RelativeTimeFormat(language === 'ja' ? 'ja-JP' : 'en-US', {
+    numeric: 'auto',
+  }).format(-amount, unit);
+}
 export default function App() {
   const { activeId, setActiveId, prefs } = useUI();
   const t = (value: string) => tr(value, prefs.language);
@@ -95,7 +124,18 @@ export default function App() {
   const [page, setPage] = useState<Page>('home'),
     [profileId, setProfileId] = useState(''),
     [postId, setPostId] = useState('');
+  const [detailRelated, setDetailRelated] = useState<'replies' | 'quotes' | 'reposts'>('replies');
   const postOrigin = useRef<{ page: Page; y: number }>({ page: 'home', y: 0 });
+  const [notificationReturn, setNotificationReturn] = useState<{ y: number; tab: string } | null>(
+    null,
+  );
+  const [messageRoomId, setMessageRoomId] = useState('');
+  const [, refreshNotificationTime] = useState(0);
+  useEffect(() => {
+    if (page !== 'notifications') return;
+    const timer = setInterval(() => refreshNotificationTime((value) => value + 1), 60_000);
+    return () => clearInterval(timer);
+  }, [page]);
   const [modal, setModal] = useState<Modal>(null),
     [toast, setToast] = useState(''),
     [drawer, setDrawer] = useState(false),
@@ -289,6 +329,7 @@ export default function App() {
   }, [drawer]);
   const alert = (message: string) => setToast(t(message));
   const go = (next: Page) => {
+    if (next !== 'post' && next !== 'profile' && next !== 'messages') setNotificationReturn(null);
     if (page === 'post' && next !== 'post') {
       const url = new URL(location.href);
       url.searchParams.delete('post');
@@ -303,6 +344,44 @@ export default function App() {
     setProfileId(accountId);
     setProfileTab('ポスト');
     go('profile');
+  };
+  const openNotification = async (notification: Notification, actor = false) => {
+    await db.notifications.update(notification.id, { read: true });
+    const returnToNotifications = () => setNotificationReturn({ y: window.scrollY, tab: notifTab });
+    if (actor || notification.type === 'follow') {
+      if (!notification.actorId || !(await db.accounts.get(notification.actorId))) {
+        alert('このアカウントは利用できません');
+        return;
+      }
+      returnToNotifications();
+      profile(notification.actorId);
+      return;
+    }
+    if (notification.postId) {
+      const target = await db.posts.get(notification.postId);
+      if (!target) {
+        alert('このポストは利用できません');
+        return;
+      }
+      postOrigin.current = { page: 'notifications', y: window.scrollY };
+      await handleAction('details', target);
+      return;
+    }
+    if (notification.conversationId) {
+      const member = await db.conversationMembers
+        .where('[conversationId+accountId]')
+        .equals([notification.conversationId, active?.id ?? ''])
+        .first();
+      if (!member || !(await db.conversations.get(notification.conversationId))) {
+        alert('この会話は利用できません');
+        return;
+      }
+      returnToNotifications();
+      setMessageRoomId(notification.conversationId);
+      go('messages');
+      return;
+    }
+    if (notification.type !== 'reminder') alert('通知の対象は利用できません');
   };
   const submitPost = async (
     body: string,
@@ -322,11 +401,12 @@ export default function App() {
   };
   const handleAction = async (action: PostAction, post: Post) => {
     if (action === 'details') {
+      setDetailRelated('replies');
       if (page !== 'post') postOrigin.current = { page, y: window.scrollY };
       setPostId(post.id);
       const url = new URL(location.href);
       url.searchParams.set('post', post.id);
-      history.pushState(null, '', url);
+      history.pushState({ xmemoPost: true }, '', url);
       go('post');
       return;
     }
@@ -374,10 +454,11 @@ export default function App() {
       alert(String(e));
     }
   };
-  const renderPost = (post: Post) => (
+  const renderPost = (post: Post, repostedBy?: Account, entryKey?: string) => (
     <PostCard
-      key={post.id}
+      key={entryKey ?? post.id}
       post={post}
+      repostedBy={repostedBy}
       accounts={accounts}
       prefs={prefs}
       activeId={active?.id ?? ''}
@@ -421,6 +502,72 @@ export default function App() {
     else if (sort === 'random') result.sort((a, b) => a.id.localeCompare(b.id));
     return result;
   }, [posts, page, homeTab, sort, active, follows, lists, listMembers]);
+  const homeFeed = useMemo(() => {
+    const entries: { post: Post; repostedBy?: Account; key: string; time: number }[] =
+      visiblePosts.map((post) => ({ post, key: post.id, time: post.createdAt }));
+    const byId = new Map(posts.map((post) => [post.id, post]));
+    for (const repost of reposts) {
+      const post = byId.get(repost.postId);
+      const reposter = accounts.find((account) => account.id === repost.accountId);
+      if (
+        !post ||
+        !reposter ||
+        post.archived ||
+        post.scheduledAt ||
+        active?.blockedIds.includes(post.accountId) ||
+        active?.mutedIds.includes(post.accountId) ||
+        active?.blockedIds.includes(reposter.id) ||
+        active?.mutedIds.includes(reposter.id)
+      )
+        continue;
+      if (
+        homeTab === 'フォロー中' &&
+        reposter.id !== active?.id &&
+        !follows.some(
+          (follow) => follow.followerId === active?.id && follow.followingId === reposter.id,
+        )
+      )
+        continue;
+      if (homeTab !== 'おすすめ' && homeTab !== 'フォロー中') {
+        const list = lists.find((item) => item.name === homeTab && item.accountId === active?.id);
+        if (
+          list &&
+          !listMembers.some(
+            (member) => member.listId === list.id && member.accountId === reposter.id,
+          )
+        )
+          continue;
+      }
+      entries.push({
+        post,
+        repostedBy: reposter,
+        key: `repost-${repost.id}`,
+        time: repost.createdAt,
+      });
+    }
+    if (sort === 'new') entries.sort((a, b) => b.time - a.time);
+    if (sort === 'old') entries.sort((a, b) => a.time - b.time);
+    if (sort === 'popular')
+      entries.sort(
+        (a, b) =>
+          b.post.base.likes +
+          b.post.sim.increments.likes -
+          (a.post.base.likes + a.post.sim.increments.likes),
+      );
+    return entries.slice(0, limit * 2);
+  }, [
+    visiblePosts,
+    posts,
+    reposts,
+    accounts,
+    active,
+    follows,
+    homeTab,
+    lists,
+    listMembers,
+    sort,
+    limit,
+  ]);
   const trendCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const p of posts)
@@ -502,6 +649,11 @@ export default function App() {
               aria-label={t(label)}
             >
               <Icon />
+              {item === 'notifications' && unread > 0 && (
+                <span className="nav-unread" aria-label={`${unread} ${t('未読')}`}>
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
               <span>
                 {t(label)}
                 {item === 'notifications' && unread > 0 ? ` (${unread})` : ''}
@@ -546,6 +698,12 @@ export default function App() {
                     <BadgeMark account={a} />
                   </strong>
                   <small className="muted">@{a.handle}</small>
+                  {notifications.some((n) => n.accountId === a.id && !n.read) && (
+                    <small className="account-unread">
+                      {notifications.filter((n) => n.accountId === a.id && !n.read).length}{' '}
+                      {t('未読')}
+                    </small>
+                  )}
                   <small className="muted">
                     {formatExactCount(
                       displayedFollowerCount(
@@ -591,16 +749,28 @@ export default function App() {
           >
             <Avatar account={active} size={30} />
           </button>
-          {(page === 'post' || page === 'profile') && (
+          {(page === 'post' ||
+            page === 'profile' ||
+            (page === 'messages' && notificationReturn)) && (
             <button
               className="icon-button"
               onClick={() => {
                 if (page === 'post') {
+                  if (history.state?.xmemoPost) {
+                    history.back();
+                    return;
+                  }
                   const url = new URL(location.href);
                   url.searchParams.delete('post');
                   history.replaceState(null, '', url);
                   setPage(postOrigin.current.page);
                   requestAnimationFrame(() => window.scrollTo(0, postOrigin.current.y));
+                } else if (notificationReturn) {
+                  const origin = notificationReturn;
+                  setNotificationReturn(null);
+                  setNotifTab(origin.tab);
+                  go('notifications');
+                  requestAnimationFrame(() => window.scrollTo(0, origin.y));
                 } else go('home');
               }}
               aria-label={t('戻る')}
@@ -694,8 +864,8 @@ export default function App() {
                 </select>
               </label>
             </div>
-            {visiblePosts.length ? (
-              visiblePosts.map(renderPost)
+            {homeFeed.length ? (
+              homeFeed.map((entry) => renderPost(entry.post, entry.repostedBy, entry.key))
             ) : (
               <Empty
                 title={t('まだポストがありません')}
@@ -759,7 +929,7 @@ export default function App() {
                     />
                   ))
               ) : (
-                searchResults.map(renderPost)
+                searchResults.map((post) => renderPost(post))
               )
             ) : (
               <>
@@ -817,62 +987,92 @@ export default function App() {
                       !!accounts.find((a) => a.id === n.actorId && a.badge !== 'none'))),
               )
               .sort((a, b) => b.createdAt - a.createdAt)
-              .map((n) => (
-                <div
-                  key={n.id}
-                  className="setting-row"
-                  style={{ background: n.read ? undefined : 'var(--hover)' }}
-                >
-                  <button
-                    style={{
-                      display: 'flex',
-                      gap: 12,
-                      alignItems: 'center',
-                      flex: 1,
-                      textAlign: 'left',
-                      border: 0,
-                      background: 'none',
-                      color: 'var(--text)',
-                    }}
-                    onClick={async () => {
-                      await db.notifications.update(n.id, { read: true });
-                      if (n.postId) {
-                        setPostId(n.postId);
-                        go('post');
-                      } else if (n.conversationId) go('messages');
+              .map((n) => {
+                const actor = accounts.find((a) => a.id === n.actorId);
+                const label = {
+                  like: 'いいね',
+                  repost: 'リポスト',
+                  quote: '引用',
+                  reply: '返信',
+                  mention: 'メンション',
+                  follow: 'フォロー',
+                  dm: 'メッセージ',
+                  reminder: 'リマインダー',
+                }[n.type];
+                const Icon = {
+                  like: Heart,
+                  repost: Repeat2,
+                  quote: Quote,
+                  reply: MessageCircle,
+                  mention: AtSign,
+                  follow: UserPlus,
+                  dm: Mail,
+                  reminder: Bell,
+                }[n.type];
+                const preview = n.text ?? posts.find((post) => post.id === n.postId)?.body;
+                return (
+                  <div
+                    key={n.id}
+                    className={`notification-row ${n.read ? '' : 'unread'}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => void openNotification(n)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        void openNotification(n);
+                      }
                     }}
                   >
-                    <Avatar account={accounts.find((a) => a.id === n.actorId)} size={36} />
-                    <span>
-                      <strong>
-                        {accounts.find((a) => a.id === n.actorId)?.name ?? t('リマインダー')}
-                      </strong>{' '}
-                      ·{' '}
-                      {t(
-                        (
-                          {
-                            like: 'いいね',
-                            repost: 'リポスト',
-                            quote: '引用',
-                            reply: '返信',
-                            mention: 'メンション',
-                            follow: 'フォロー',
-                            dm: 'メッセージ',
-                            reminder: 'リマインダー',
-                          } as Record<string, string>
-                        )[n.type],
-                      )}
-                    </span>
-                  </button>
-                  <button
-                    className="icon-button"
-                    aria-label={t('通知を削除')}
-                    onClick={() => db.notifications.delete(n.id)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
+                    <Icon className="notification-type-icon" size={22} aria-hidden="true" />
+                    <div className="notification-content">
+                      <button
+                        type="button"
+                        className="notification-actor"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void openNotification(n, true);
+                        }}
+                        aria-label={
+                          actor ? `${actor.name}のプロフィール` : t('削除されたアカウント')
+                        }
+                      >
+                        <Avatar account={actor} size={36} />
+                        <strong>
+                          {actor?.name ??
+                            (n.type === 'reminder' ? t('リマインダー') : t('削除されたアカウント'))}
+                        </strong>
+                        <BadgeMark account={actor} />
+                        {actor && <span className="muted">@{actor.handle}</span>}
+                      </button>
+                      <div>
+                        {t(label)} ·{' '}
+                        <time
+                          className="muted"
+                          dateTime={new Date(n.createdAt).toISOString()}
+                          title={new Date(n.createdAt).toLocaleString(
+                            prefs.language === 'ja' ? 'ja-JP' : 'en-US',
+                          )}
+                        >
+                          {relativeNotificationTime(n.createdAt, prefs.language)}
+                        </time>
+                      </div>
+                      {preview && <p className="notification-preview">{preview}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={t('通知を削除')}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void db.notifications.delete(n.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
             {!notifications.some((n) => n.accountId === active?.id) && (
               <Empty
                 title={t('通知はまだありません')}
@@ -882,7 +1082,13 @@ export default function App() {
           </>
         )}
         {page === 'messages' && active && (
-          <MessagesPage active={active} accounts={accounts} alert={alert} />
+          <MessagesPage
+            active={active}
+            accounts={accounts}
+            alert={alert}
+            onProfile={profile}
+            initialConversationId={messageRoomId}
+          />
         )}
         {page === 'bookmarks' && (
           <>
@@ -919,7 +1125,7 @@ export default function App() {
                     (!selectedFolder || b.folderId === selectedFolder),
                 ),
               )
-              .map(renderPost)}
+              .map((post) => renderPost(post))}
             {!bookmarks.some((b) => b.accountId === active?.id) && (
               <Empty
                 title={t('ブックマークはまだありません')}
@@ -1002,6 +1208,7 @@ export default function App() {
             tab={profileTab}
             setTab={setProfileTab}
             renderPost={renderPost}
+            onProfile={profile}
             edit={() => setModal({ type: 'editProfile' })}
             onFollow={async () => {
               if (active) await toggleFollow(active.id, currentProfile.id);
@@ -1022,6 +1229,7 @@ export default function App() {
                 onAction={handleAction}
                 onToggle={toggle}
                 onProfile={profile}
+                onShowRelated={setDetailRelated}
               />
               <Composer
                 account={active}
@@ -1029,7 +1237,44 @@ export default function App() {
                 onSubmit={(b, f, o) => submitPost(b, f, o, { replyToId: detailPost.id })}
                 placeholder={t('返信をポスト')}
               />
-              {detailReplies.map(renderPost)}
+              {detailRelated !== 'replies' && (
+                <div className="setting-row">
+                  <strong>
+                    {t(detailRelated === 'quotes' ? '引用ポスト' : 'リポストしたアカウント')}
+                  </strong>
+                  <button className="outline" onClick={() => setDetailRelated('replies')}>
+                    {t('返信に戻る')}
+                  </button>
+                </div>
+              )}
+              {detailRelated === 'reposts'
+                ? reposts
+                    .filter((repost) => repost.postId === detailPost.id)
+                    .map((repost) => {
+                      const account = accounts.find((a) => a.id === repost.accountId);
+                      return account ? (
+                        <button
+                          key={repost.id}
+                          className="setting-row detail-reposter"
+                          onClick={() => profile(account.id)}
+                        >
+                          <Avatar account={account} size={36} />
+                          <span>
+                            <strong>{account.name}</strong>
+                            <BadgeMark account={account} />
+                            <small className="muted">@{account.handle}</small>
+                          </span>
+                        </button>
+                      ) : null;
+                    })
+                : detailReplies
+                    .filter((post) =>
+                      detailRelated === 'quotes'
+                        ? post.quoteId === detailPost.id
+                        : post.replyToId === detailPost.id ||
+                          post.threadId === (detailPost.threadId ?? detailPost.id),
+                    )
+                    .map((post) => renderPost(post))}
             </>
           ) : (
             <Empty title={t('投稿が見つかりません')} detail={t('削除された可能性があります。')} />
@@ -1139,6 +1384,11 @@ export default function App() {
           .map(({ page: item, label, icon: Icon }) => (
             <button key={item} onClick={() => go(item)} aria-label={t(label)}>
               <Icon />
+              {item === 'notifications' && unread > 0 && (
+                <span className="nav-unread" aria-label={`${unread} ${t('未読')}`}>
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
             </button>
           ))}
       </nav>
@@ -1222,6 +1472,12 @@ export default function App() {
                         <BadgeMark account={a} />
                       </strong>
                       <small className="muted">@{a.handle}</small>
+                      {notifications.some((n) => n.accountId === a.id && !n.read) && (
+                        <small className="account-unread">
+                          {notifications.filter((n) => n.accountId === a.id && !n.read).length}{' '}
+                          {t('未読')}
+                        </small>
+                      )}
                       <small className="muted">
                         {formatExactCount(
                           displayedFollowerCount(
@@ -1520,6 +1776,7 @@ function ProfileView({
   tab,
   setTab,
   renderPost,
+  onProfile,
   edit,
   onFollow,
 }: {
@@ -1532,7 +1789,8 @@ function ProfileView({
   follows: { followerId: string; followingId: string }[];
   tab: string;
   setTab: (v: string) => void;
-  renderPost: (p: Post) => React.ReactNode;
+  renderPost: (p: Post, repostedBy?: Account, entryKey?: string) => React.ReactNode;
+  onProfile: (id: string) => void;
   edit: () => void;
   onFollow: () => void;
 }) {
@@ -1616,7 +1874,16 @@ function ProfileView({
           <BadgeMark account={account} />
         </h2>
         <div className="muted">@{account.handle}</div>
-        {account.bio && <p className="profile-bio">{account.bio}</p>}
+        {account.bio && (
+          <p className="profile-bio">
+            <RichText
+              text={account.bio}
+              accounts={accounts}
+              mentionIds={account.bioMentionIds}
+              onProfile={onProfile}
+            />
+          </p>
+        )}
         <div className="profile-meta">
           {account.category && (
             <span>
@@ -1722,7 +1989,11 @@ function ProfileView({
               <Pin size={14} /> {t('固定済み')}
             </div>
           )}
-          {renderPost(post)}
+          {renderPost(
+            post,
+            tab === 'リポスト' ? account : undefined,
+            tab === 'リポスト' ? `profile-repost-${post.id}` : undefined,
+          )}
         </div>
       ))}
       {!selected.length && (

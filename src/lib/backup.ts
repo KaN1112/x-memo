@@ -2,7 +2,8 @@ import JSZip from 'jszip';
 import { z } from 'zod';
 import { db } from './db';
 import { defaultPrefs, id, metrics, type Account, type Post } from './model';
-import { makeRules } from './simulation-rules';
+import { makeRules, upgradeLegacySimulation } from './simulation-rules';
+import { SIM_MODES, parseMode } from './modes';
 import { createFollowerState } from './follower-rules';
 const tableNames = [
   'accounts',
@@ -55,12 +56,17 @@ const prefsSchema = z.object({
   syncSystem: z.boolean(),
   maxPostLength: z.number().int().positive(),
   catchUp: z.enum(['immediate', 'gradual', 'foreground']),
-  simMode: z.enum(['off', 'slow', 'normal', 'fast', 'buzz', 'random', 'custom']),
+  simMode: z.enum(
+    SIM_MODES.map((mode) => mode.id) as [
+      (typeof SIM_MODES)[number]['id'],
+      ...(typeof SIM_MODES)[number]['id'][],
+    ],
+  ),
   customRules: rulesSchema.optional(),
 });
 const uiSchema = z.object({ activeId: z.string(), prefs: prefsSchema });
 const manifestSchema = z.object({
-  schemaVersion: z.union([z.literal(4), z.literal(5), z.literal(6)]),
+  schemaVersion: z.union([z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]),
   exportedAt: z.number(),
   scope: z.enum(['all', 'account']),
   accountId: z.string().optional(),
@@ -96,7 +102,7 @@ const followerStateSchema = z
     rules: followerRulesSchema,
     customRules: followerRulesSchema.optional(),
     effectiveMode: prefsSchema.shape.simMode,
-    randomMode: z.enum(['slow', 'normal', 'fast', 'buzz']),
+    randomMode: z.enum(['slow', 'normal', 'fast', 'buzz', 'mega_viral']),
     seed: z.number().int(),
     startedAt: z.number().finite(),
     updatedAt: z.number().finite(),
@@ -132,7 +138,11 @@ const postSchema = z
     sim: z
       .object({
         enabled: z.boolean(),
-        status: z.enum(['running', 'paused', 'stopped']),
+        status: z.enum(['waiting', 'running', 'paused', 'stopped', 'completed', 'off', 'error']),
+        actualMode: prefsSchema.shape.simMode.optional(),
+        configVersion: z.number().int().nonnegative().optional(),
+        source: z.enum(['global', 'account', 'post', 'legacy']).optional(),
+        customRules: rulesSchema.optional(),
         startedAt: z.number(),
         updatedAt: z.number(),
         nextAt: z.record(z.string(), z.number()),
@@ -150,6 +160,20 @@ const mediaSchema = z
     ownerId: z.string(),
     mime: z.string().regex(/^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm))$/),
     name: z.string(),
+  })
+  .passthrough();
+const notificationSchema = z
+  .object({
+    id: z.string().min(1),
+    accountId: z.string().min(1),
+    actorId: z.string().optional(),
+    type: z.enum(['like', 'repost', 'quote', 'reply', 'mention', 'follow', 'dm', 'reminder']),
+    postId: z.string().optional(),
+    conversationId: z.string().optional(),
+    messageId: z.string().optional(),
+    text: z.string().optional(),
+    createdAt: z.number().finite(),
+    read: z.boolean(),
   })
   .passthrough();
 const references: Record<string, Record<string, string>> = {
@@ -189,6 +213,7 @@ const references: Record<string, Record<string, string>> = {
     actorId: 'accounts',
     postId: 'posts',
     conversationId: 'conversations',
+    messageId: 'messages',
   },
   drafts: { accountId: 'accounts', mediaIds: 'media' },
   polls: { postId: 'posts' },
@@ -212,7 +237,15 @@ function validateReferences(data: Record<string, Record<string, unknown>[]>) {
         const value = record[field];
         if (value == null) continue;
         const values = Array.isArray(value) ? value : [value];
-        if (values.some((ref) => typeof ref !== 'string' || !byTable[table].has(ref)))
+        const mayReferenceDeletedTarget =
+          (name === 'posts' && field === 'quoteId') ||
+          (name === 'notifications' && ['postId', 'messageId'].includes(field));
+        if (
+          values.some(
+            (ref) =>
+              typeof ref !== 'string' || (!mayReferenceDeletedTarget && !byTable[table].has(ref)),
+          )
+        )
           throw new Error(`${name}.${field} の参照先がありません。`);
       }
     }
@@ -322,7 +355,7 @@ export async function exportBackup(accountId?: string) {
   zip.file(
     'manifest.json',
     JSON.stringify({
-      schemaVersion: 6,
+      schemaVersion: 8,
       exportedAt: Date.now(),
       scope: accountId ? 'account' : 'all',
       accountId,
@@ -346,15 +379,28 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
   const manifestFile = zip.file('manifest.json'),
     dataFile = zip.file('data.json');
   if (!manifestFile || !dataFile) throw new Error('バックアップ形式が正しくありません。');
-  const manifest = manifestSchema.parse(JSON.parse(await manifestFile.async('string')));
+  const manifestInput = JSON.parse(await manifestFile.async('string'));
+  if (manifestInput?.ui?.prefs?.simMode)
+    manifestInput.ui.prefs.simMode = parseMode(manifestInput.ui.prefs.simMode);
+  const manifest = manifestSchema.parse(manifestInput);
   const raw = dataSchema.parse(JSON.parse(await dataFile.async('string')));
   if (Object.keys(raw).some((name) => !tableNames.includes(name as (typeof tableNames)[number])))
     throw new Error('未知のテーブルが含まれています。');
   const data: Record<string, Record<string, unknown>[]> = {};
   for (const name of tableNames) data[name] = (raw[name] ?? []) as Record<string, unknown>[];
+  for (const account of data.accounts as unknown as Account[]) {
+    if (account.simMode !== undefined) account.simMode = parseMode(account.simMode);
+    if (account.followerSim) {
+      account.followerSim.mode = parseMode(account.followerSim.mode);
+      account.followerSim.effectiveMode = parseMode(account.followerSim.effectiveMode);
+      account.followerSim.randomMode = parseMode(
+        account.followerSim.randomMode,
+      ) as typeof account.followerSim.randomMode;
+    }
+  }
   for (const account of data.accounts) accountSchema.parse(account);
   for (const account of data.accounts as unknown as Account[]) {
-    if (manifest.schemaVersion === 6 && !account.followerSim)
+    if (manifest.schemaVersion >= 6 && !account.followerSim)
       throw new Error('フォロワー状態がありません。');
     account.followerSim ??= createFollowerState();
   }
@@ -362,11 +408,18 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
     z.object({
       accountId: z.string(),
       postId: z.string().optional(),
-      delta: z.union([z.literal(1), z.literal(-1)]),
+      delta: z
+        .number()
+        .int()
+        .refine((value) => value !== 0),
       createdAt: z.number().finite(),
     }).parse(event);
-  for (const post of data.posts) postSchema.parse(post);
+  for (const post of data.posts as unknown as Post[]) {
+    post.sim.mode = parseMode(post.sim.mode);
+    postSchema.parse(post);
+  }
   for (const media of data.media) mediaSchema.parse(media);
+  for (const notification of data.notifications) notificationSchema.parse(notification);
   if (manifest.schemaVersion === 4) {
     for (const account of data.accounts as unknown as Account[])
       if (account.simRules)
@@ -396,6 +449,12 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
       post.sim.unit = 'seconds';
     }
   }
+  if (manifest.schemaVersion < 7)
+    for (const post of data.posts as unknown as Post[]) upgradeLegacySimulation(post.sim);
+  else
+    for (const post of data.posts as unknown as Post[])
+      if (!post.sim.actualMode || !post.sim.configVersion)
+        throw new Error('投稿のシミュレーション状態がありません。');
   validateReferences(data);
   for (const media of data.media) {
     const entry = zip.file(`media/${media.id}`);
@@ -437,6 +496,14 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
         for (const key of ['mediaIds', 'mutedIds', 'blockedIds', 'deletedBy'])
           if (Array.isArray(record[key]))
             record[key] = (record[key] as string[]).map((value) => map.get(value) ?? value);
+        for (const key of ['mentionIds', 'bioMentionIds'])
+          if (record[key] && typeof record[key] === 'object')
+            record[key] = Object.fromEntries(
+              Object.entries(record[key] as Record<string, string>).map(([handle, accountId]) => [
+                handle,
+                map.get(accountId) ?? accountId,
+              ]),
+            );
         if (name === 'accounts' && record.followerSim) {
           const state = record.followerSim as Account['followerSim'];
           if (state) {
@@ -486,7 +553,7 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
       'xmemo-ui',
       JSON.stringify({
         state: { activeId, prefs: manifest.ui?.prefs ?? storedUI()?.prefs ?? defaultPrefs },
-        version: manifest.schemaVersion === 4 ? 0 : 2,
+        version: manifest.schemaVersion === 4 ? 0 : 3,
       }),
     );
   }

@@ -40,6 +40,7 @@ describe('automatic follower simulation', () => {
       sim: {
         ...post.sim,
         trend: 'viral',
+        followerTarget: 20,
         increments: { ...post.sim.increments, views: 1000, likes: 200 },
       },
     });
@@ -108,6 +109,7 @@ describe('automatic follower simulation', () => {
       sim: {
         ...post.sim,
         trend: 'viral',
+        followerTarget: 20,
         increments: { ...post.sim.increments, views: 1000, likes: 200 },
       },
     });
@@ -165,7 +167,7 @@ describe('automatic follower simulation', () => {
       },
     ]);
     const zip = await JSZip.loadAsync(await exportBackup());
-    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(6);
+    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(8);
     await importBackup(
       new File([await exportBackup()], 'followers.zip', { type: 'application/zip' }),
       'replace',

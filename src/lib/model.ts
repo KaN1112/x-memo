@@ -11,7 +11,8 @@ export const zeroCounts = (): Counts => ({
   bookmarks: 0,
   views: 0,
 });
-export type SimMode = 'off' | 'slow' | 'normal' | 'fast' | 'buzz' | 'random' | 'custom';
+import type { SimMode } from './modes';
+export type { SimMode } from './modes';
 export type CatchUp = 'immediate' | 'gradual' | 'foreground';
 export type FollowerMode = SimMode;
 export interface FollowerRules {
@@ -48,7 +49,7 @@ export interface FollowerEvent {
   id: string;
   accountId: string;
   postId?: string;
-  delta: 1 | -1;
+  delta: number;
   createdAt: number;
 }
 export type Trend = 'quiet' | 'slow' | 'average' | 'popular' | 'viral' | 'late';
@@ -67,7 +68,13 @@ export interface SimState {
   unit?: 'seconds';
   enabled: boolean;
   mode: SimMode;
-  status: 'running' | 'paused' | 'stopped';
+  actualMode?: Exclude<SimMode, 'random'>;
+  source?: 'global' | 'account' | 'post' | 'legacy';
+  configVersion?: number;
+  customRules?: SimRules;
+  carry?: Counts;
+  followerTarget?: number;
+  status: 'waiting' | 'running' | 'paused' | 'stopped' | 'completed' | 'off' | 'error';
   startedAt: number;
   updatedAt: number;
   nextAt: Partial<Record<Metric, number>>;
@@ -83,6 +90,7 @@ export interface Account {
   handle: string;
   name: string;
   bio: string;
+  bioMentionIds?: Record<string, string>;
   location: string;
   website: string;
   birthday: string;
@@ -111,6 +119,7 @@ export interface Post {
   id: string;
   accountId: string;
   body: string;
+  mentionIds?: Record<string, string>;
   createdAt: number;
   updatedAt: number;
   scheduledAt?: number;
@@ -170,6 +179,7 @@ export interface Message {
   conversationId: string;
   senderId: string;
   body: string;
+  mentionIds?: Record<string, string>;
   mediaIds: string[];
   replyToId?: string;
   createdAt: number;
@@ -182,6 +192,7 @@ export interface Notification {
   type: 'like' | 'repost' | 'quote' | 'reply' | 'mention' | 'follow' | 'dm' | 'reminder';
   postId?: string;
   conversationId?: string;
+  messageId?: string;
   text?: string;
   createdAt: number;
   read: boolean;

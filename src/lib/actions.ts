@@ -1,6 +1,8 @@
 import { db } from './db';
 import { createSimulation } from './simulation';
+import { makeRules } from './simulation-rules';
 import { createFollowerState } from './follower-rules';
+import { resolveMentionIds } from './mentions';
 import {
   type Account,
   type AppPrefs,
@@ -98,10 +100,23 @@ export async function createPost(
   if (!account) throw new Error('アカウントが見つかりません。');
   const time = now(),
     postId = id();
+  const selectedMode = account.simMode ?? prefs.simMode;
+  const mentionIds = resolveMentionIds(body, await db.accounts.toArray());
+  const sim = createSimulation(
+    selectedMode,
+    options.scheduledAt ?? time,
+    selectedMode === 'custom'
+      ? account.simMode === 'custom'
+        ? (account.simRules ?? makeRules('custom'))
+        : (prefs.customRules ?? makeRules('custom'))
+      : undefined,
+  );
+  sim.source = account.simMode === undefined ? 'global' : 'account';
   const post: Post = {
     id: postId,
     accountId,
     body: body.trim(),
+    mentionIds,
     createdAt: time,
     updatedAt: time,
     scheduledAt: options.scheduledAt,
@@ -110,17 +125,7 @@ export async function createPost(
     threadId: options.threadId,
     mediaIds: [],
     base: zeroCounts(),
-    sim: createSimulation(
-      account.simMode ?? prefs.simMode,
-      options.scheduledAt ?? time,
-      account.simMode === 'custom'
-        ? (account.simRules ?? prefs.customRules)
-        : account.simMode
-          ? undefined
-          : prefs.simMode === 'custom'
-            ? prefs.customRules
-            : undefined,
-    ),
+    sim,
   };
   await db.transaction('rw', [db.posts, db.media, db.polls], async () => {
     await db.posts.add(post);
@@ -135,37 +140,42 @@ export async function createPost(
   if (options.replyToId) {
     const parent = await db.posts.get(options.replyToId);
     if (parent && parent.accountId !== accountId)
-      await notify(parent.accountId, accountId, 'reply', { postId });
+      await notify(parent.accountId, accountId, 'reply', { postId, text: post.body.slice(0, 240) });
   }
   if (options.quoteId) {
     const parent = await db.posts.get(options.quoteId);
     if (parent && parent.accountId !== accountId)
-      await notify(parent.accountId, accountId, 'quote', { postId });
+      await notify(parent.accountId, accountId, 'quote', { postId, text: post.body.slice(0, 240) });
   }
-  const handles = [...body.matchAll(/@([a-z0-9_]{1,20})/gi)].map((m) => m[1].toLowerCase());
-  for (const handle of new Set(handles)) {
-    const mentioned = await db.accounts.where('handle').equals(handle).first();
-    if (mentioned && mentioned.id !== accountId)
-      await notify(mentioned.id, accountId, 'mention', { postId });
-  }
+  for (const mentionedId of new Set(Object.values(mentionIds)))
+    if (mentionedId !== accountId)
+      await notify(mentionedId, accountId, 'mention', { postId, text: post.body.slice(0, 240) });
   return post;
 }
 export async function notify(
   accountId: string,
   actorId: string | undefined,
   type: Parameters<typeof db.notifications.add>[0]['type'],
-  extra: { postId?: string; conversationId?: string; text?: string } = {},
+  extra: { postId?: string; conversationId?: string; messageId?: string; text?: string } = {},
 ) {
   if (accountId === actorId) return;
-  await db.notifications.add({
-    id: id(),
-    accountId,
-    actorId,
-    type,
-    ...extra,
-    createdAt: now(),
-    read: false,
-  });
+  const eventKey = type === 'dm' ? extra.messageId : type === 'follow' ? actorId : extra.postId;
+  const notificationId = eventKey
+    ? `local:${type}:${accountId}:${actorId ?? ''}:${eventKey}`
+    : id();
+  try {
+    await db.notifications.add({
+      id: notificationId,
+      accountId,
+      actorId,
+      type,
+      ...extra,
+      createdAt: now(),
+      read: false,
+    });
+  } catch (error) {
+    if ((error as { name?: string }).name !== 'ConstraintError') throw error;
+  }
 }
 export async function toggleReaction(
   table: 'likes' | 'reposts' | 'bookmarks',
@@ -174,12 +184,18 @@ export async function toggleReaction(
 ) {
   const store = db[table];
   const existing = await store.where('[accountId+postId]').equals([accountId, post.id]).first();
-  if (existing) await store.delete(existing.id);
-  else {
+  if (existing) {
+    await store.delete(existing.id);
+    if (table !== 'bookmarks')
+      await db.notifications.delete(
+        `local:${table === 'likes' ? 'like' : 'repost'}:${post.accountId}:${accountId}:${post.id}`,
+      );
+  } else {
     await store.add({ id: id(), accountId, postId: post.id, createdAt: now() });
     if (table !== 'bookmarks')
       await notify(post.accountId, accountId, table === 'likes' ? 'like' : 'repost', {
         postId: post.id,
+        text: post.body.slice(0, 240),
       });
   }
   return !existing;
@@ -190,8 +206,10 @@ export async function toggleFollow(followerId: string, followingId: string) {
     .where('[followerId+followingId]')
     .equals([followerId, followingId])
     .first();
-  if (existing) await db.follows.delete(existing.id);
-  else {
+  if (existing) {
+    await db.follows.delete(existing.id);
+    await db.notifications.delete(`local:follow:${followingId}:${followerId}:${followerId}`);
+  } else {
     await db.follows.add({ id: id(), followerId, followingId, createdAt: now() });
     await notify(followingId, followerId, 'follow');
   }
@@ -246,6 +264,7 @@ export async function sendMessage(
     conversationId,
     senderId,
     body: body.trim(),
+    mentionIds: resolveMentionIds(body, await db.accounts.toArray()),
     mediaIds: [],
     replyToId,
     createdAt: time,
@@ -261,7 +280,11 @@ export async function sendMessage(
     .modify({ lastReadAt: time });
   for (const member of members)
     if (member.accountId !== senderId && !conversation?.mutedBy.includes(member.accountId))
-      await notify(member.accountId, senderId, 'dm', { conversationId });
+      await notify(member.accountId, senderId, 'dm', {
+        conversationId,
+        messageId,
+        text: message.body.slice(0, 240),
+      });
   return message;
 }
 export async function deleteMessage(messageId: string, accountId: string) {
@@ -294,7 +317,7 @@ export async function deletePost(post: Post) {
     ],
     async () => {
       await db.posts.delete(post.id);
-      for (const field of ['replyToId', 'quoteId', 'threadId'] as const)
+      for (const field of ['replyToId', 'threadId'] as const)
         await db.posts
           .where(field)
           .equals(post.id)
@@ -312,7 +335,7 @@ export async function deletePost(post: Post) {
       await db.reposts.where('postId').equals(post.id).delete();
       await db.bookmarks.where('postId').equals(post.id).delete();
       await db.reminders.where('postId').equals(post.id).delete();
-      await db.notifications.filter((notification) => notification.postId === post.id).delete();
+      // Keep notifications and quote references so their UI can explain a deleted target.
       const poll = await db.polls.where('postId').equals(post.id).first();
       if (poll) {
         await db.pollVotes.where('pollId').equals(poll.id).delete();

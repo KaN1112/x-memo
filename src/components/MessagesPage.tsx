@@ -14,24 +14,30 @@ import {
 } from 'lucide-react';
 import { createConversation, deleteMessage, sendMessage } from '@/lib/actions';
 import { db } from '@/lib/db';
-import { type Account, id, now } from '@/lib/model';
+import { type Account, type ConversationMember, id, now } from '@/lib/model';
 import { useT } from '@/lib/i18n';
-import { Avatar, Dialog, MediaGrid } from './UI';
+import { resolveMentionIds } from '@/lib/mentions';
+import { Avatar, Dialog, MediaGrid, MentionInput, RichText } from './UI';
+const EMPTY_MEMBERS: ConversationMember[] = [];
 export function MessagesPage({
   active,
   accounts,
   alert,
+  onProfile,
+  initialConversationId,
 }: {
   active: Account;
   accounts: Account[];
   alert: (s: string) => void;
+  onProfile: (id: string) => void;
+  initialConversationId?: string;
 }) {
   const t = useT();
   const members =
     useLiveQuery(
       () => db.conversationMembers.where('accountId').equals(active.id).toArray(),
       [active.id],
-    ) ?? [];
+    ) ?? EMPTY_MEMBERS;
   const conversations = useLiveQuery(() => db.conversations.toArray(), []) ?? [];
   const messages = useLiveQuery(() => db.messages.toArray(), []) ?? [];
   const allMembers = useLiveQuery(() => db.conversationMembers.toArray(), []) ?? [];
@@ -43,6 +49,13 @@ export function MessagesPage({
     [text, setText] = useState(''),
     [files, setFiles] = useState<File[]>([]),
     [replyTo, setReplyTo] = useState('');
+  useEffect(() => {
+    if (
+      initialConversationId &&
+      members.some((member) => member.conversationId === initialConversationId)
+    )
+      setSelected(initialConversationId);
+  }, [initialConversationId, members]);
   const visible = conversations
     .filter(
       (c) => members.some((m) => m.conversationId === c.id) && !c.deletedBy.includes(active.id),
@@ -239,7 +252,12 @@ export function MessagesPage({
                     {message.replyToId && (
                       <small style={{ display: 'block', opacity: 0.7 }}>{t('返信')}</small>
                     )}
-                    {message.body}
+                    <RichText
+                      text={message.body}
+                      accounts={accounts}
+                      mentionIds={message.mentionIds}
+                      onProfile={onProfile}
+                    />
                     <MediaGrid ids={message.mediaIds} />
                     <small style={{ display: 'block', opacity: 0.65, marginTop: 4 }}>
                       {new Date(message.createdAt).toLocaleString()}
@@ -288,7 +306,11 @@ export function MessagesPage({
                             onClick={() => {
                               const body = prompt(t('メッセージを編集'), message.body);
                               if (body !== null)
-                                db.messages.update(message.id, { body, updatedAt: now() });
+                                db.messages.update(message.id, {
+                                  body,
+                                  mentionIds: resolveMentionIds(body, accounts, message.mentionIds),
+                                  updatedAt: now(),
+                                });
                             }}
                             aria-label={t('編集')}
                           >
@@ -351,9 +373,9 @@ export function MessagesPage({
                     onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
                   />
                 </label>
-                <input
+                <MentionInput
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={setText}
                   placeholder={t('メッセージを入力')}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void send();

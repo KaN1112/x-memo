@@ -1,5 +1,11 @@
 'use client';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Bookmark as BookmarkIcon,
@@ -19,6 +25,7 @@ import { db } from '@/lib/db';
 import { formatCount, formatExactCount, safeUrl } from '@/lib/actions';
 import { ImageViewer } from './ImageViewer';
 import { displayedCounts } from '@/lib/simulation';
+import { tokenizeRichText } from '@/lib/mentions';
 import { useT } from '@/lib/i18n';
 import {
   type Account,
@@ -158,12 +165,160 @@ export function MediaGrid({ ids }: { ids: string[] }) {
     </div>
   );
 }
-export function RichText({ text }: { text: string }) {
-  const parts = text.split(/(https?:\/\/[^\s]+|#[\p{L}\p{N}_]+|@[a-z0-9_]+)/giu);
+export function QuoteCard({
+  quoteId,
+  accounts,
+  onOpen,
+  onProfile,
+}: {
+  quoteId: string;
+  accounts: Account[];
+  onOpen?: (post: Post) => void;
+  onProfile?: (id: string) => void;
+}) {
+  const t = useT();
+  const quoted = useLiveQuery(() => db.posts.get(quoteId), [quoteId], null);
+  if (quoted === null) return <div className="quote-card" aria-busy="true" />;
+  if (!quoted) return <div className="quote-card missing">{t('このポストは利用できません')}</div>;
+  const author = accounts.find((account) => account.id === quoted.accountId);
+  return (
+    <div
+      className="quote-card"
+      role="button"
+      tabIndex={0}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!(event.target as HTMLElement).closest('button,a,video,[data-media]')) onOpen?.(quoted);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.stopPropagation();
+          onOpen?.(quoted);
+        }
+      }}
+    >
+      <div className="quote-author">
+        <Avatar account={author} size={23} onClick={() => onProfile?.(quoted.accountId)} />
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onProfile?.(quoted.accountId);
+          }}
+        >
+          <strong>{author?.name ?? t('削除されたアカウント')}</strong>
+          <BadgeMark account={author} />
+        </button>
+        <span className="muted">
+          @{author?.handle ?? 'deleted'} · {new Date(quoted.createdAt).toLocaleDateString()}
+        </span>
+      </div>
+      {quoted.body && (
+        <div className="quote-text">
+          <RichText
+            text={quoted.body.length > 240 ? `${quoted.body.slice(0, 240)}…` : quoted.body}
+            accounts={accounts}
+            mentionIds={quoted.mentionIds}
+            onProfile={onProfile}
+          />
+        </div>
+      )}
+      <MediaGrid ids={quoted.mediaIds} />
+    </div>
+  );
+}
+function RepostMenu({
+  reposted,
+  count,
+  onRepost,
+  onQuote,
+}: {
+  reposted: boolean;
+  count?: string;
+  onRepost: () => void;
+  onQuote: () => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+  return (
+    <div className="repost-menu-wrap" ref={ref}>
+      <button
+        className={`action ${reposted ? 'reposted' : ''}`}
+        aria-label={t('リポスト')}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Repeat2 />
+        <span className="count">{count}</span>
+      </button>
+      {open && (
+        <div className="repost-popover" role="menu">
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onRepost();
+            }}
+          >
+            <Repeat2 size={19} />
+            {t(reposted ? 'リポストを取り消す' : 'リポスト')}
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onQuote();
+            }}
+          >
+            <MessageCircle size={19} />
+            {t('引用')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+export function RichText({
+  text,
+  accounts = [],
+  mentionIds = {},
+  onProfile,
+  onMissing,
+}: {
+  text: string;
+  accounts?: Account[];
+  mentionIds?: Record<string, string>;
+  onProfile?: (id: string) => void;
+  onMissing?: () => void;
+}) {
+  const t = useT();
   return (
     <span>
-      {parts.map((part, i) => {
-        const url = /^https?:\/\//.test(part) ? safeUrl(part) : '';
+      {tokenizeRichText(text).map((token, i) => {
+        const part = token.value;
+        const url = token.kind === 'url' ? safeUrl(part) : '';
+        const handle = token.kind === 'mention' ? part.slice(1).toLowerCase() : '';
+        const target =
+          token.kind === 'mention'
+            ? (accounts.find((account) => account.id === mentionIds[handle]) ??
+              accounts.find((account) => account.handle.toLowerCase() === handle))
+            : undefined;
         return url ? (
           <a
             key={i}
@@ -174,8 +329,22 @@ export function RichText({ text }: { text: string }) {
           >
             {part}
           </a>
-        ) : /^#|^@/.test(part) ? (
-          <span key={i} style={{ color: 'var(--accent)' }}>
+        ) : token.kind === 'mention' ? (
+          <button
+            key={i}
+            type="button"
+            className="mention-link"
+            onClick={(event) => {
+              event.stopPropagation();
+              if (target) onProfile?.(target.id);
+              else if (onMissing) onMissing();
+              else window.alert(t('このアカウントは利用できません'));
+            }}
+          >
+            {part}
+          </button>
+        ) : token.kind === 'hashtag' ? (
+          <span key={i} className="hashtag">
             {part}
           </span>
         ) : (
@@ -183,6 +352,125 @@ export function RichText({ text }: { text: string }) {
         );
       })}
     </span>
+  );
+}
+export function MentionInput({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+  id,
+  className,
+  multiline = false,
+  maxLength,
+  onKeyDown,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+  id?: string;
+  className?: string;
+  multiline?: boolean;
+  maxLength?: number;
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+}) {
+  const t = useT();
+  const accounts = useLiveQuery(() => db.accounts.toArray(), []) ?? [];
+  const ref = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const [query, setQuery] = useState<string | null>(null);
+  const [index, setIndex] = useState(0);
+  const candidates =
+    query === null
+      ? []
+      : accounts
+          .filter(
+            (account) =>
+              account.handle.toLowerCase().includes(query.toLowerCase()) ||
+              account.name.toLowerCase().includes(query.toLowerCase()),
+          )
+          .slice(0, 5);
+  const change = (next: string, caret: number | null) => {
+    onChange(next);
+    const prefix = next.slice(0, caret ?? next.length);
+    setQuery(/(?:^|[\s(])@([a-z0-9_]*)$/i.exec(prefix)?.[1] ?? null);
+    setIndex(0);
+  };
+  const select = (account: Account) => {
+    const caret = ref.current?.selectionStart ?? value.length;
+    const start = caret - (query?.length ?? 0) - 1;
+    if (start < 0) return;
+    const replacement = `@${account.handle} `;
+    onChange(value.slice(0, start) + replacement + value.slice(caret));
+    setQuery(null);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(start + replacement.length, start + replacement.length);
+    });
+  };
+  const props = {
+    id,
+    className,
+    value,
+    placeholder,
+    maxLength,
+    'aria-label': ariaLabel,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      change(event.target.value, event.target.selectionStart),
+    onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (query !== null && candidates.length) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          setIndex(
+            (index + candidates.length + (event.key === 'ArrowDown' ? 1 : -1)) % candidates.length,
+          );
+          return;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          event.preventDefault();
+          select(candidates[index]);
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setQuery(null);
+          return;
+        }
+      }
+      onKeyDown?.(event);
+    },
+  };
+  return (
+    <div className="mention-editor">
+      {multiline ? (
+        <textarea {...props} ref={ref as React.Ref<HTMLTextAreaElement>} />
+      ) : (
+        <input {...props} ref={ref as React.Ref<HTMLInputElement>} />
+      )}
+      {query !== null && candidates.length > 0 && (
+        <div className="mention-suggestions" role="listbox" aria-label={t('メンション候補')}>
+          {candidates.map((account, i) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={i === index}
+              key={account.id}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => select(account)}
+            >
+              <Avatar account={account} size={32} />
+              <span>
+                <strong>
+                  {account.name}
+                  <BadgeMark account={account} />
+                </strong>
+                <small>@{account.handle}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 export function Dialog({
@@ -290,6 +578,7 @@ export type PostAction =
   | 'bookmarkFolder';
 export function PostCard({
   post,
+  repostedBy,
   accounts,
   prefs,
   activeId,
@@ -301,6 +590,7 @@ export function PostCard({
   onToggle,
 }: {
   post: Post;
+  repostedBy?: Account;
   accounts: Account[];
   prefs: AppPrefs;
   activeId: string;
@@ -354,178 +644,195 @@ export function PostCard({
         ['copy', 'リンクをコピー'],
       ];
   return (
-    <article
-      className="post"
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-          event.preventDefault();
-          onAction('details', post);
-        }
-      }}
-      onClick={(event) => {
-        if (!(event.target as HTMLElement).closest('button,a,input,video,[data-media]'))
-          onAction('details', post);
-      }}
-      aria-label={`${account?.name ?? t('不明')} ${t('の投稿')}`}
-    >
-      <Avatar account={account} onClick={() => onProfile(post.accountId)} />
-      <div className="post-body">
-        <div className="post-title">
-          <button
-            className="name"
-            style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }}
-            onClick={() => onProfile(post.accountId)}
-          >
-            {account?.name ?? t('削除されたアカウント')}
+    <>
+      {repostedBy && (
+        <div className="repost-context">
+          <Repeat2 size={15} />
+          <button type="button" onClick={() => onProfile(repostedBy.id)}>
+            {repostedBy.name} {t('さんがリポストしました')}
           </button>
-          <BadgeMark account={account} />
-          <span
-            className="muted"
-            style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-          >
-            @{account?.handle ?? 'deleted'}
-          </span>
-          <span className="muted">·</span>
-          <button
-            className="muted"
-            onClick={() => onAction('details', post)}
-            style={{ border: 0, background: 'none', padding: 0, whiteSpace: 'nowrap' }}
-          >
-            {new Intl.DateTimeFormat(prefs.language, { month: 'short', day: 'numeric' }).format(
-              post.createdAt,
-            )}
-          </button>
-          <div style={{ marginLeft: 'auto', position: 'relative' }}>
+        </div>
+      )}
+      <article
+        className="post"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (
+            event.target === event.currentTarget &&
+            (event.key === 'Enter' || event.key === ' ')
+          ) {
+            event.preventDefault();
+            onAction('details', post);
+          }
+        }}
+        onClick={(event) => {
+          if (!(event.target as HTMLElement).closest('button,a,input,video,[data-media]'))
+            onAction('details', post);
+        }}
+        aria-label={`${account?.name ?? t('不明')} ${t('の投稿')}`}
+      >
+        <Avatar account={account} onClick={() => onProfile(post.accountId)} />
+        <div className="post-body">
+          <div className="post-title">
             <button
-              className="icon-button"
-              onClick={() => setOpen(!open)}
-              aria-label={t('投稿メニュー')}
-              aria-expanded={open}
+              className="name"
+              style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }}
+              onClick={() => onProfile(post.accountId)}
             >
-              <Ellipsis />
+              {account?.name ?? t('削除されたアカウント')}
             </button>
-            {open && (
-              <div className="popover" style={{ right: 0, top: 33 }}>
-                {menu.map(([action, label]) => (
-                  <button
-                    key={action}
-                    className={`menu-item ${action === 'delete' ? 'danger' : ''}`}
-                    onClick={() => {
-                      setOpen(false);
-                      onAction(action, post);
+            <BadgeMark account={account} />
+            <span
+              className="muted"
+              style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              @{account?.handle ?? 'deleted'}
+            </span>
+            <span className="muted">·</span>
+            <button
+              className="muted"
+              onClick={() => onAction('details', post)}
+              style={{ border: 0, background: 'none', padding: 0, whiteSpace: 'nowrap' }}
+            >
+              {new Intl.DateTimeFormat(prefs.language, { month: 'short', day: 'numeric' }).format(
+                post.createdAt,
+              )}
+            </button>
+            <div style={{ marginLeft: 'auto', position: 'relative' }}>
+              <button
+                className="icon-button"
+                onClick={() => setOpen(!open)}
+                aria-label={t('投稿メニュー')}
+                aria-expanded={open}
+              >
+                <Ellipsis />
+              </button>
+              {open && (
+                <div className="popover" style={{ right: 0, top: 33 }}>
+                  {menu.map(([action, label]) => (
+                    <button
+                      key={action}
+                      className={`menu-item ${action === 'delete' ? 'danger' : ''}`}
+                      onClick={() => {
+                        setOpen(false);
+                        onAction(action, post);
+                      }}
+                    >
+                      {t(label)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          {post.replyToId && (
+            <div className="muted" style={{ fontSize: '.86rem' }}>
+              {t('返信')}
+            </div>
+          )}
+          {post.threadId && (
+            <div className="muted" style={{ fontSize: '.86rem' }}>
+              {t('スレッド')}
+            </div>
+          )}
+          {post.body && (
+            <div className="post-text">
+              <RichText
+                text={post.body}
+                accounts={accounts}
+                mentionIds={post.mentionIds}
+                onProfile={onProfile}
+              />
+            </div>
+          )}
+          {post.checklist?.length ? (
+            <div style={{ display: 'grid', gap: 5, margin: '8px 0' }}>
+              {post.checklist.map((item) => (
+                <label key={item.id} style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    disabled={!mine}
+                    onChange={async () => {
+                      await db.posts.update(post.id, {
+                        checklist: post.checklist?.map((x) =>
+                          x.id === item.id ? { ...x, done: !x.done } : x,
+                        ),
+                      });
                     }}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
-            )}
+                  />
+                  <span style={{ textDecoration: item.done ? 'line-through' : undefined }}>
+                    {item.text}
+                  </span>
+                </label>
+              ))}
+            </div>
+          ) : null}
+          <MediaGrid ids={post.mediaIds} />
+          {post.pollId && <PollView pollId={post.pollId} activeId={activeId} />}
+          {post.quoteId && (
+            <QuoteCard
+              quoteId={post.quoteId}
+              accounts={accounts}
+              onOpen={(quoted) => onAction('details', quoted)}
+              onProfile={onProfile}
+            />
+          )}
+          <div className="post-actions">
+            <button
+              className="action"
+              aria-label={t('返信')}
+              onClick={() => onAction('reply', post)}
+            >
+              <MessageCircle />
+              <span className="count" key={counts.replies}>
+                {counts.replies ? formatCount(counts.replies, prefs.language) : ''}
+              </span>
+            </button>
+            <RepostMenu
+              reposted={reposted}
+              count={counts.reposts ? formatCount(counts.reposts, prefs.language) : ''}
+              onRepost={() => onToggle('reposts', post)}
+              onQuote={() => onAction('quote', post)}
+            />
+            <button
+              className={`action ${liked ? 'liked' : ''}`}
+              aria-label={t('いいね')}
+              onClick={() => onToggle('likes', post)}
+            >
+              <Heart fill={liked ? 'currentColor' : 'none'} />
+              <span className="count" key={counts.likes}>
+                {counts.likes ? formatCount(counts.likes, prefs.language) : ''}
+              </span>
+            </button>
+            <button
+              className="action"
+              aria-label={t('表示回数')}
+              onClick={() => onAction('details', post)}
+            >
+              <ChartNoAxesColumn />
+              <span className="count" key={counts.views}>
+                {counts.views ? formatCount(counts.views, prefs.language) : ''}
+              </span>
+            </button>
+            <button
+              className={`action ${bookmarked ? 'bookmarked' : ''}`}
+              aria-label={t('ブックマーク')}
+              onClick={() => onToggle('bookmarks', post)}
+            >
+              <BookmarkIcon fill={bookmarked ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              className="action"
+              aria-label={t('共有')}
+              onClick={() => onAction('share', post)}
+            >
+              <Share />
+            </button>
           </div>
         </div>
-        {post.replyToId && (
-          <div className="muted" style={{ fontSize: '.86rem' }}>
-            {t('返信')}
-          </div>
-        )}
-        {post.threadId && (
-          <div className="muted" style={{ fontSize: '.86rem' }}>
-            {t('スレッド')}
-          </div>
-        )}
-        {post.body && (
-          <div className="post-text">
-            <RichText text={post.body} />
-          </div>
-        )}
-        {post.checklist?.length ? (
-          <div style={{ display: 'grid', gap: 5, margin: '8px 0' }}>
-            {post.checklist.map((item) => (
-              <label key={item.id} style={{ display: 'flex', gap: 6 }}>
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  disabled={!mine}
-                  onChange={async () => {
-                    await db.posts.update(post.id, {
-                      checklist: post.checklist?.map((x) =>
-                        x.id === item.id ? { ...x, done: !x.done } : x,
-                      ),
-                    });
-                  }}
-                />
-                <span style={{ textDecoration: item.done ? 'line-through' : undefined }}>
-                  {item.text}
-                </span>
-              </label>
-            ))}
-          </div>
-        ) : null}
-        <MediaGrid ids={post.mediaIds} />
-        {post.pollId && <PollView pollId={post.pollId} activeId={activeId} />}
-        {post.quoteId && (
-          <button
-            className="outline"
-            style={{ marginTop: 8, borderRadius: 12, width: '100%', textAlign: 'left' }}
-            onClick={() => onAction('details', post)}
-          >
-            {t('引用した投稿を見る')}
-          </button>
-        )}
-        <div className="post-actions">
-          <button className="action" aria-label={t('返信')} onClick={() => onAction('reply', post)}>
-            <MessageCircle />
-            <span className="count" key={counts.replies}>
-              {counts.replies ? formatCount(counts.replies, prefs.language) : ''}
-            </span>
-          </button>
-          <button
-            className={`action ${reposted ? 'reposted' : ''}`}
-            aria-label={t('リポスト')}
-            onClick={() => onToggle('reposts', post)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              onAction('quote', post);
-            }}
-          >
-            <Repeat2 />
-            <span className="count" key={counts.reposts}>
-              {counts.reposts ? formatCount(counts.reposts, prefs.language) : ''}
-            </span>
-          </button>
-          <button
-            className={`action ${liked ? 'liked' : ''}`}
-            aria-label={t('いいね')}
-            onClick={() => onToggle('likes', post)}
-          >
-            <Heart fill={liked ? 'currentColor' : 'none'} />
-            <span className="count" key={counts.likes}>
-              {counts.likes ? formatCount(counts.likes, prefs.language) : ''}
-            </span>
-          </button>
-          <button
-            className="action"
-            aria-label={t('表示回数')}
-            onClick={() => onAction('details', post)}
-          >
-            <ChartNoAxesColumn />
-            <span className="count" key={counts.views}>
-              {counts.views ? formatCount(counts.views, prefs.language) : ''}
-            </span>
-          </button>
-          <button
-            className={`action ${bookmarked ? 'bookmarked' : ''}`}
-            aria-label={t('ブックマーク')}
-            onClick={() => onToggle('bookmarks', post)}
-          >
-            <BookmarkIcon fill={bookmarked ? 'currentColor' : 'none'} />
-          </button>
-          <button className="action" aria-label={t('共有')} onClick={() => onAction('share', post)}>
-            <Share />
-          </button>
-        </div>
-      </div>
-    </article>
+      </article>
+    </>
   );
 }
 export function PostDetail({
@@ -539,6 +846,7 @@ export function PostDetail({
   onAction,
   onProfile,
   onToggle,
+  onShowRelated,
 }: {
   post: Post;
   accounts: Account[];
@@ -550,6 +858,7 @@ export function PostDetail({
   onAction: (action: PostAction, post: Post) => void;
   onProfile: (id: string) => void;
   onToggle: (kind: 'likes' | 'reposts' | 'bookmarks', post: Post) => void;
+  onShowRelated: (kind: 'reposts' | 'quotes') => void;
 }) {
   const t = useT();
   const account = accounts.find((a) => a.id === post.accountId);
@@ -592,10 +901,23 @@ export function PostDetail({
       </div>
       {post.body && (
         <div className="detail-text">
-          <RichText text={post.body} />
+          <RichText
+            text={post.body}
+            accounts={accounts}
+            mentionIds={post.mentionIds}
+            onProfile={onProfile}
+          />
         </div>
       )}
       <MediaGrid ids={post.mediaIds} />
+      {post.quoteId && (
+        <QuoteCard
+          quoteId={post.quoteId}
+          accounts={accounts}
+          onOpen={(quoted) => onAction('details', quoted)}
+          onProfile={onProfile}
+        />
+      )}
       {post.pollId && <PollView pollId={post.pollId} activeId={activeId} />}
       <div className="detail-date">
         {new Intl.DateTimeFormat(prefs.language === 'ja' ? 'ja-JP' : 'en-US', {
@@ -618,7 +940,19 @@ export function PostDetail({
           ] as const
         ).map(([metric, label]) => (
           <span key={metric}>
-            <strong>{exact(counts[metric])}</strong> {t(label)}
+            {metric === 'reposts' || metric === 'quotes' ? (
+              <button
+                type="button"
+                className="detail-stat-link"
+                onClick={() => onShowRelated(metric)}
+              >
+                <strong>{exact(counts[metric])}</strong> {t(label)}
+              </button>
+            ) : (
+              <>
+                <strong>{exact(counts[metric])}</strong> {t(label)}
+              </>
+            )}
           </span>
         ))}
       </div>
@@ -626,13 +960,11 @@ export function PostDetail({
         <button className="action" aria-label={t('返信')} onClick={() => onAction('reply', post)}>
           <MessageCircle />
         </button>
-        <button
-          className={`action ${reposted ? 'reposted' : ''}`}
-          aria-label={t('リポスト')}
-          onClick={() => onToggle('reposts', post)}
-        >
-          <Repeat2 />
-        </button>
+        <RepostMenu
+          reposted={reposted}
+          onRepost={() => onToggle('reposts', post)}
+          onQuote={() => onAction('quote', post)}
+        />
         <button
           className={`action ${liked ? 'liked' : ''}`}
           aria-label={t('いいね')}
@@ -706,6 +1038,7 @@ export function Composer({
   initial = '',
   placeholder = 'いまどうしてる？',
   compact = false,
+  quotePost,
 }: {
   account?: Account;
   prefs: AppPrefs;
@@ -718,8 +1051,10 @@ export function Composer({
   initial?: string;
   placeholder?: string;
   compact?: boolean;
+  quotePost?: Post;
 }) {
   const t = useT();
+  const accounts = useLiveQuery(() => db.accounts.toArray(), []) ?? [];
   const [body, setBody] = useState(initial),
     [files, setFiles] = useState<File[]>([]),
     [previews, setPreviews] = useState<{ url: string; mime: string; name: string }[]>([]),
@@ -759,13 +1094,15 @@ export function Composer({
     <div className={`composer ${compact ? '' : 'inline'}`}>
       <Avatar account={account} />
       <div className="composer-main">
-        <textarea
-          aria-label={t('投稿内容')}
+        <MentionInput
+          multiline
+          ariaLabel={t('投稿内容')}
           placeholder={t(placeholder)}
           value={body}
           maxLength={prefs.maxPostLength}
-          onChange={(e) => setBody(e.target.value)}
+          onChange={setBody}
         />
+        {quotePost && <QuoteCard quoteId={quotePost.id} accounts={accounts} />}
         {files.length > 0 && (
           <div className="help">
             {files.map((f) => f.name).join('、')}{' '}

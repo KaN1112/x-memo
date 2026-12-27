@@ -344,7 +344,8 @@ select:focus-visible {
 .post-text {
   line-height: 1.5;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   margin: 4px 0 9px;
 }
 .post-text a {
@@ -661,7 +662,8 @@ select:focus-visible {
   background: var(--hover);
   align-self: flex-start;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .bubble.mine {
   background: var(--accent);
@@ -1049,6 +1051,43 @@ select:focus-visible {
   background: var(--bg);
   color: var(--text);
 }
+.sim-summary {
+  margin: 12px 0;
+  border-block: 1px solid var(--border);
+}
+.sim-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 0.88rem;
+}
+.sim-summary dt {
+  color: var(--muted);
+}
+.sim-summary dd {
+  margin: 0;
+  text-align: right;
+}
+.sim-progress {
+  margin: 10px 0 18px;
+}
+.sim-progress > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  padding: 7px 0;
+  font-size: 0.87rem;
+}
+.sim-progress strong {
+  font-variant-numeric: tabular-nums;
+}
+.sim-progress progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 3px;
+  accent-color: var(--accent);
+}
 .follower-settings .setting-row > span:first-child {
   min-width: 0;
   flex: 1 1 180px;
@@ -1364,10 +1403,273 @@ select:focus-visible {
   line-height: 1.25;
 }
 .profile-bio {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-wrap: break-word;
   margin: 13px 0;
   line-height: 1.45;
+}
+.profile-bio a,
+.profile-bio span,
+.post-text a,
+.post-text span,
+.detail-text a,
+.detail-text span {
+  display: inline;
+}
+.mention-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.mention-link:hover {
+  text-decoration: underline;
+}
+.hashtag {
+  color: var(--accent);
+}
+.repost-menu-wrap {
+  position: relative;
+  min-width: 0;
+}
+.detail-stat-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.detail-stat-link:hover {
+  text-decoration: underline;
+}
+.detail-reposter {
+  display: flex;
+  width: 100%;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+}
+.detail-reposter small {
+  display: block;
+}
+.notification-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  min-width: 0;
+}
+.notification-row:hover,
+.notification-row:focus-visible {
+  background: var(--hover);
+}
+.notification-row.unread {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+.notification-type-icon {
+  flex: none;
+  color: var(--accent);
+  margin-top: 5px;
+}
+.notification-content {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.notification-actor {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.notification-actor strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notification-preview {
+  margin: 5px 0 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.nav-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+}
+.account-unread {
+  color: var(--accent);
+}
+.repost-popover {
+  position: absolute;
+  z-index: 25;
+  left: 0;
+  bottom: calc(100% + 4px);
+  width: max-content;
+  min-width: 170px;
+  max-width: min(260px, 85vw);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px #0002;
+}
+.repost-popover button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+}
+.repost-popover button:hover {
+  background: var(--hover);
+}
+.quote-card {
+  width: 100%;
+  min-width: 0;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.quote-card.missing {
+  color: var(--muted);
+  cursor: default;
+}
+.quote-author {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.quote-author button:not(.avatar) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  min-width: 0;
+}
+.quote-author .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quote-text {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.quote-card .media-grid {
+  margin-top: 8px;
+}
+.repost-context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px 0 72px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.repost-context button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.repost-context button:hover {
+  text-decoration: underline;
+}
+.repost-context + .post {
+  padding-top: 4px;
+}
+.mention-editor {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.mention-editor > textarea,
+.mention-editor > input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.dm-compose .mention-editor {
+  flex: 1;
+}
+.mention-suggestions {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 5px 16px #0002;
+}
+.mention-suggestions button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+}
+.mention-suggestions button:hover,
+.mention-suggestions button[aria-selected='true'] {
+  background: var(--hover);
+}
+.mention-suggestions button span {
+  display: grid;
+  min-width: 0;
+}
+.mention-suggestions small {
+  color: var(--muted);
 }
 .profile-meta {
   display: flex;
@@ -1432,7 +1734,8 @@ select:focus-visible {
 }
 .detail-text {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   font-size: 1.32rem;
   line-height: 1.5;
   margin: 16px 0;

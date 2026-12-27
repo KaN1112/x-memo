@@ -1,5 +1,6 @@
 import { db } from './db';
 import { makeRules } from './simulation-rules';
+import { pickRandomMode, parseMode } from './modes';
 import { runFollowerTick } from './follower-simulation';
 export { makeRules } from './simulation-rules';
 import {
@@ -54,15 +55,27 @@ function roll(sim: SimState) {
 const trends: Trend[] = ['quiet', 'slow', 'average', 'popular', 'viral', 'late'];
 export function createSimulation(mode: SimMode, time = now(), custom?: SimRules): SimState {
   const seed = Math.floor(Math.random() * 0x7fffffff);
-  const effectiveMode =
-    mode === 'random'
-      ? (['slow', 'normal', 'fast', 'buzz'] as const)[Math.floor(Math.random() * 4)]
-      : mode;
+  parseMode(mode);
+  const effectiveMode = mode === 'random' ? pickRandomMode(Math.random()) : mode;
+  const rules =
+    effectiveMode === 'custom' ? (custom ?? makeRules('custom')) : makeRules(effectiveMode);
+  const error = validateRules(rules);
+  if (error) throw new Error(error);
   const sim: SimState = {
     unit: 'seconds',
     enabled: mode !== 'off',
     mode,
-    status: mode === 'off' ? 'stopped' : 'running',
+    actualMode: effectiveMode,
+    source: 'global',
+    configVersion: 1,
+    customRules: effectiveMode === 'custom' ? rules : undefined,
+    carry: zeroCounts(),
+    status:
+      mode === 'off'
+        ? 'off'
+        : metrics.some((metric) => rules[metric].enabled && rules[metric].delay > 0)
+          ? 'waiting'
+          : 'running',
     startedAt: time,
     updatedAt: time,
     nextAt: {},
@@ -71,7 +84,7 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
     speeds: zeroCounts(),
     trend: 'average',
     seed,
-    rules: custom ?? makeRules(effectiveMode),
+    rules,
   };
   const chance = roll(sim);
   sim.trend =
@@ -86,18 +99,73 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
             : chance < 0.97
               ? trends[4]
               : trends[5];
+  const megaReach = effectiveMode === 'mega_viral' ? roll(sim) : 0;
   for (const metric of metrics) {
     const rule = sim.rules[metric];
     const targetRange = Math.max(0, rule.maxTarget - rule.minTarget);
-    sim.targets[metric] = rule.enabled
-      ? Math.max(0, Math.round((rule.minTarget + roll(sim) * targetRange) * weight[sim.trend]))
-      : 0;
+    const target =
+      effectiveMode === 'mega_viral'
+        ? rule.minTarget +
+          Math.pow(megaReach, metric === 'views' ? 1 : 1.2) *
+            targetRange *
+            (0.85 + roll(sim) * 0.15)
+        : (rule.minTarget + roll(sim) * targetRange) *
+          (effectiveMode === 'custom' ? 1 : weight[sim.trend]);
+    sim.targets[metric] = rule.enabled ? Math.max(0, Math.round(target)) : 0;
+    if (effectiveMode !== 'off' && metric === 'views' && rule.enabled && rule.maxTarget > 0)
+      sim.targets.views = Math.max(1, sim.targets.views);
     if (mode === 'fast' && metric === 'views') sim.targets.views = Math.max(4, sim.targets.views);
     sim.speeds[metric] =
-      rule.minInterval + roll(sim) * Math.max(0, rule.maxInterval - rule.minInterval);
-    sim.nextAt[metric] = time + (rule.delay + sim.speeds[metric] * (0.5 + roll(sim))) * 1000;
+      effectiveMode === 'mega_viral'
+        ? megaRates[metric][0] +
+          (megaRates[metric][1] - megaRates[metric][0]) * (0.3 + 0.7 * megaReach) * roll(sim)
+        : rule.minInterval + roll(sim) * Math.max(0, rule.maxInterval - rule.minInterval);
+    sim.nextAt[metric] =
+      time +
+      (effectiveMode === 'mega_viral'
+        ? 1000
+        : (rule.delay + sim.speeds[metric] * (0.5 + roll(sim))) * 1000);
   }
+  sim.followerTarget =
+    effectiveMode === 'off'
+      ? undefined
+      : effectiveMode === 'mega_viral'
+        ? Math.round(500 + 49_500 * megaReach * (0.8 + 0.2 * roll(sim)))
+        : Math.round(sim.targets.views * 0.025 * (0.3 + roll(sim) * 0.7));
+  if (mode !== 'off' && metrics.every((metric) => sim.targets[metric] === 0))
+    sim.status = 'completed';
   return sim;
+}
+const megaRates: Record<Metric, [number, number]> = {
+  views: [100, 2000],
+  likes: [5, 100],
+  replies: [0.1, 5],
+  reposts: [1, 30],
+  quotes: [0.1, 3],
+  bookmarks: [1, 20],
+};
+export function reconfigureSimulation(
+  previous: SimState,
+  mode: SimMode,
+  time = now(),
+  custom?: SimRules,
+): SimState {
+  const fresh = createSimulation(
+    mode,
+    time,
+    mode === 'custom' ? (custom ?? previous.customRules ?? makeRules('custom')) : undefined,
+  );
+  fresh.source = 'post';
+  fresh.configVersion = (previous.configVersion ?? 1) + 1;
+  fresh.increments = { ...previous.increments };
+  for (const metric of metrics)
+    fresh.targets[metric] = Math.max(fresh.targets[metric], fresh.increments[metric]);
+  if (
+    mode !== 'off' &&
+    metrics.every((metric) => fresh.increments[metric] >= fresh.targets[metric])
+  )
+    fresh.status = 'completed';
+  return fresh;
 }
 function nextInterval(sim: SimState, metric: Metric, at: number): number {
   const rule = sim.rules[metric];
@@ -117,6 +185,44 @@ function nextInterval(sim: SimState, metric: Metric, at: number): number {
       multiplier,
   );
 }
+function megaPhase(progress: number, seed: number): number {
+  const p = Math.max(0, Math.min(1, progress));
+  const base =
+    p < 0.12
+      ? 0.35 + p * 7
+      : p < 0.35
+        ? 1.2 + (p - 0.12) * 1.3
+        : p < 0.7
+          ? 1.5 - (p - 0.35) * 3.3
+          : 0.35 - (p - 0.7) * 0.65;
+  const secondPeak = seed % 5 === 0 ? 0.55 * Math.exp(-Math.pow((p - 0.62) / 0.055, 2)) : 0;
+  return Math.max(0.08, base + secondPeak);
+}
+function megaPhaseSeconds(sim: SimState, metric: Metric, start: number, end: number): number {
+  const durationMs = sim.rules[metric].duration * 1000;
+  const from = Math.max(start, sim.startedAt);
+  const to = Math.min(end, sim.startedAt + durationMs);
+  if (to <= from) return 0;
+  const steps = Math.min(24, Math.max(1, Math.ceil((to - from) / 60000)));
+  let total = 0;
+  for (let i = 0; i < steps; i++) {
+    const midpoint = from + ((i + 0.5) / steps) * (to - from);
+    total += megaPhase((midpoint - sim.startedAt) / durationMs, sim.seed);
+  }
+  return ((total / steps) * (to - from)) / 1000;
+}
+function completed(sim: SimState, time: number) {
+  return metrics.every((metric) => {
+    const rule = sim.rules[metric];
+    return (
+      !rule.enabled ||
+      sim.increments[metric] >= sim.targets[metric] ||
+      (time >= sim.startedAt + rule.duration * (sim.unit === 'seconds' ? 1000 : 60000) &&
+        (sim.nextAt[metric] ?? Infinity) >
+          sim.startedAt + rule.duration * (sim.unit === 'seconds' ? 1000 : 60000))
+    );
+  });
+}
 export function advanceSimulation(
   post: Post,
   time: number,
@@ -124,24 +230,55 @@ export function advanceSimulation(
   maxSteps = 1,
 ): Post | null {
   const sim = structuredClone(post.sim);
-  if (!sim.enabled || sim.status !== 'running') return null;
+  if (!sim.enabled || !['running', 'waiting'].includes(sim.status)) return null;
   const multiplier = sim.unit === 'seconds' ? 1000 : 60000;
   let changed = false;
-  const totalSteps = catchUp === 'immediate' ? Math.min(100, maxSteps) : 1;
-  for (let step = 0; step < totalSteps; step++) {
-    const due = metrics.filter(
-      (metric) =>
-        sim.rules[metric].enabled &&
-        sim.increments[metric] < sim.targets[metric] &&
-        (sim.nextAt[metric] ?? Infinity) <=
-          Math.min(time, sim.startedAt + sim.rules[metric].duration * multiplier),
-    );
-    if (!due.length) break;
-    due.sort((a, b) => (sim.nextAt[a] ?? 0) - (sim.nextAt[b] ?? 0));
-    const metric = due[0];
-    sim.increments[metric] += 1;
-    sim.nextAt[metric] =
-      (sim.nextAt[metric] ?? time) + nextInterval(sim, metric, sim.nextAt[metric] ?? time);
+  if (sim.actualMode === 'mega_viral') {
+    sim.carry ??= zeroCounts();
+    for (const metric of metrics) {
+      const dueAt = sim.nextAt[metric] ?? Infinity;
+      const rule = sim.rules[metric];
+      if (!rule.enabled || sim.increments[metric] >= sim.targets[metric] || dueAt > time) continue;
+      const from = catchUp === 'immediate' ? sim.updatedAt : dueAt - 1000;
+      const until = catchUp === 'immediate' ? time : dueAt;
+      const amount =
+        sim.speeds[metric] * megaPhaseSeconds(sim, metric, from, until) + sim.carry[metric];
+      const increase = Math.min(sim.targets[metric] - sim.increments[metric], Math.floor(amount));
+      sim.carry[metric] = amount - Math.floor(amount);
+      if (increase > 0) {
+        sim.increments[metric] += increase;
+        changed = true;
+      }
+      sim.nextAt[metric] = (catchUp === 'immediate' ? time : dueAt) + 1000;
+    }
+  } else {
+    const totalSteps = catchUp === 'immediate' ? Math.min(10_000, maxSteps) : 1;
+    for (let step = 0; step < totalSteps; step++) {
+      const due = metrics.filter(
+        (metric) =>
+          sim.rules[metric].enabled &&
+          sim.increments[metric] < sim.targets[metric] &&
+          (sim.nextAt[metric] ?? Infinity) <=
+            Math.min(time, sim.startedAt + sim.rules[metric].duration * multiplier),
+      );
+      if (!due.length) break;
+      due.sort((a, b) => (sim.nextAt[a] ?? 0) - (sim.nextAt[b] ?? 0));
+      const metric = due[0];
+      sim.increments[metric] += 1;
+      sim.nextAt[metric] =
+        (sim.nextAt[metric] ?? time) + nextInterval(sim, metric, sim.nextAt[metric] ?? time);
+      changed = true;
+    }
+  }
+  if (
+    sim.status === 'waiting' &&
+    metrics.some((metric) => sim.increments[metric] > post.sim.increments[metric])
+  ) {
+    sim.status = 'running';
+    changed = true;
+  }
+  if (completed(sim, time) && sim.status !== 'completed') {
+    sim.status = 'completed';
     changed = true;
   }
   if (!changed) return null;
@@ -159,7 +296,7 @@ export function displayedCounts(post: Post, actual: Counts): Counts {
 export async function runSimulationTick(prefs: AppPrefs) {
   const execute = async () => {
     const time = now();
-    const running = await db.posts.where('sim.status').equals('running').primaryKeys();
+    const running = await db.posts.where('sim.status').anyOf('running', 'waiting').primaryKeys();
     const scheduled = await db.posts.where('scheduledAt').belowOrEqual(time).primaryKeys();
     for (const key of new Set([...running, ...scheduled])) {
       await db.transaction('rw', db.posts, async () => {
@@ -175,23 +312,9 @@ export async function runSimulationTick(prefs: AppPrefs) {
           post,
           time,
           prefs.catchUp,
-          prefs.catchUp === 'immediate' ? 100 : 1,
+          prefs.catchUp === 'immediate' ? 10_000 : 1,
         );
         if (updated || scheduled) await db.posts.put(updated ?? post);
-        else if (
-          post.sim?.status === 'running' &&
-          metrics.every(
-            (metric) =>
-              post.sim.increments[metric] >= post.sim.targets[metric] ||
-              (time >
-                post.sim.startedAt +
-                  post.sim.rules[metric].duration * (post.sim.unit === 'seconds' ? 1000 : 60000) &&
-                (post.sim.nextAt[metric] ?? Infinity) >
-                  post.sim.startedAt +
-                    post.sim.rules[metric].duration * (post.sim.unit === 'seconds' ? 1000 : 60000)),
-          )
-        )
-          await db.posts.update(post.id, { 'sim.status': 'stopped' });
       });
     }
     await runFollowerTick(prefs, time);
@@ -201,12 +324,15 @@ export async function runSimulationTick(prefs: AppPrefs) {
   else await execute();
 }
 export function resetSimulation(post: Post): Post {
+  const sim = createSimulation(
+    post.sim.mode,
+    now(),
+    post.sim.mode === 'custom' ? (post.sim.customRules ?? post.sim.rules) : undefined,
+  );
+  sim.source = 'post';
+  sim.configVersion = (post.sim.configVersion ?? 1) + 1;
   return {
     ...post,
-    sim: createSimulation(
-      post.sim.mode,
-      now(),
-      post.sim.mode === 'custom' ? post.sim.rules : undefined,
-    ),
+    sim,
   };
 }

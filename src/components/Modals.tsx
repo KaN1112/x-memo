@@ -13,6 +13,11 @@ import {
 } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { createSimulation, makeRules, validateRules } from '@/lib/simulation';
+import { reconfigureSimulation } from '@/lib/simulation';
+import { SIM_MODES, modeLabel } from '@/lib/modes';
+import { formatExactCount } from '@/lib/actions';
+import { useUI } from '@/lib/store';
+import { resolveMentionIds } from '@/lib/mentions';
 import { displayedFollowerCount, rebaseFollowerCount } from '@/lib/follower-rules';
 import { useT } from '@/lib/i18n';
 import {
@@ -27,7 +32,7 @@ import {
   metrics,
   now,
 } from '@/lib/model';
-import { Avatar, BadgeMark, Composer } from './UI';
+import { Avatar, BadgeMark, Composer, MentionInput } from './UI';
 import { SimRulesEditor } from './SimRulesEditor';
 const metricLabels: Record<Metric, string> = {
   likes: 'いいね',
@@ -82,6 +87,7 @@ export function ModalContent({
         compact
         account={active}
         prefs={prefs}
+        quotePost={modal.targetId === 'quote' ? post : undefined}
         initial={initial}
         onSubmit={async (body, files, options) => {
           await submitPost(body, files, options, {
@@ -367,6 +373,7 @@ function ProfileForm({
           name: name.trim(),
           handle: normalized,
           bio,
+          bioMentionIds: resolveMentionIds(bio, await db.accounts.toArray(), account.bioMentionIds),
           location,
           website,
           birthday,
@@ -530,7 +537,7 @@ function ProfileForm({
       </div>
       <div className="field">
         <label htmlFor="profile-bio">{t('自己紹介')}</label>
-        <textarea id="profile-bio" value={bio} onChange={(e) => setBio(e.target.value)} />
+        <MentionInput id="profile-bio" multiline value={bio} onChange={setBio} />
       </div>
       <div className="field">
         <label htmlFor="profile-category">{t('カテゴリー')}</label>
@@ -690,7 +697,7 @@ function EditPost({
     <div>
       <div className="field">
         <label>{t('本文')}</label>
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} />
+        <MentionInput multiline value={body} onChange={setBody} />
       </div>
       <div className="field">
         <label>{t('カテゴリ')}</label>
@@ -709,6 +716,7 @@ function EditPost({
         onClick={async () => {
           await db.posts.update(post.id, {
             body,
+            mentionIds: resolveMentionIds(body, await db.accounts.toArray(), post.mentionIds),
             category,
             tags: tags
               .split(',')
@@ -817,19 +825,102 @@ function EditSim({
   alert: (s: string) => void;
 }) {
   const t = useT();
+  const language = useUI((s) => s.prefs.language);
+  const current = useLiveQuery(() => db.posts.get(post.id), [post.id]) ?? post;
+  const owner = useLiveQuery(() => db.accounts.get(post.accountId), [post.accountId]);
+  const [clock, setClock] = useState(now());
+  useEffect(() => {
+    const timer = setInterval(() => setClock(now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const [mode, setMode] = useState<SimMode>(post.sim?.mode ?? 'off'),
-    [rules, setRules] = useState(post.sim?.rules ?? makeRules('normal')),
-    [status, setStatus] = useState(post.sim?.status ?? 'stopped');
+    [rules, setRules] = useState(post.sim?.customRules ?? makeRules('custom')),
+    [status, setStatus] = useState<Post['sim']['status']>(post.sim?.status ?? 'off');
   const [reset, setReset] = useState(false);
-  const modes: SimMode[] = ['off', 'slow', 'normal', 'fast', 'buzz', 'random', 'custom'];
-  const names = ['OFF', 'ゆっくり', '通常', '高速', 'バズ', 'ランダム', 'カスタム'];
+  const sim = current.sim;
+  const nextAt = Math.min(
+    ...metrics
+      .filter((metric) => sim.rules[metric].enabled && sim.increments[metric] < sim.targets[metric])
+      .map((metric) => sim.nextAt[metric] ?? Infinity),
+  );
+  const source = {
+    global: 'アプリ全体',
+    account: 'アカウント',
+    post: 'このポスト',
+    legacy: '従来の保存設定',
+  }[sim.source ?? 'legacy'];
+  const statusLabel = {
+    waiting: '待機中',
+    running: '実行中',
+    paused: '一時停止中',
+    stopped: '停止済み',
+    completed: '完了',
+    off: 'OFF',
+    error: 'エラー',
+  }[sim.status];
   return (
     <div>
       <p className="help">
-        {t('数値はローカルのシミュレーションです。Xや外部ユーザーによる反応ではありません。')}{' '}
-        {t('現在')}: {post.sim?.trend ?? 'quiet'} / {t('自動増加')}{' '}
-        {post.sim?.increments.likes ?? 0} {t('いいね')}
+        {t('数値はローカルのシミュレーションです。Xや外部ユーザーによる反応ではありません。')}
       </p>
+      <dl className="sim-summary">
+        <div>
+          <dt>{t('選択中のモード')}</dt>
+          <dd>{modeLabel(sim.mode, language)}</dd>
+        </div>
+        <div>
+          <dt>{t('実際に実行中のモード')}</dt>
+          <dd>{modeLabel(sim.actualMode ?? sim.mode, language)}</dd>
+        </div>
+        <div>
+          <dt>{t('設定の適用元')}</dt>
+          <dd>{t(source)}</dd>
+        </div>
+        <div>
+          <dt>{t('実行状態')}</dt>
+          <dd>{t(statusLabel)}</dd>
+        </div>
+        <div>
+          <dt>{t('次回増加予定')}</dt>
+          <dd>
+            {Number.isFinite(nextAt)
+              ? new Date(nextAt).toLocaleString(language === 'ja' ? 'ja-JP' : 'en-US')
+              : '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('シミュレーション開始日時')}</dt>
+          <dd>{new Date(sim.startedAt).toLocaleString(language === 'ja' ? 'ja-JP' : 'en-US')}</dd>
+        </div>
+        <div>
+          <dt>{t('経過時間')}</dt>
+          <dd>
+            {formatExactCount(Math.max(0, Math.floor((clock - sim.startedAt) / 1000)), language)}{' '}
+            {t('秒')}
+          </dd>
+        </div>
+      </dl>
+      <div className="sim-progress" aria-label={t('進行状況')}>
+        {metrics.map((metric) => (
+          <div key={metric}>
+            <span>{t(metricLabels[metric])}</span>
+            <strong>
+              {formatExactCount(sim.increments[metric], language)} /{' '}
+              {formatExactCount(sim.targets[metric], language)}
+            </strong>
+            <progress max={Math.max(1, sim.targets[metric])} value={sim.increments[metric]} />
+          </div>
+        ))}
+        <div>
+          <span>{t('獲得フォロワー')}</span>
+          <strong>
+            {formatExactCount(owner?.followerSim?.earnedByPost[post.id] ?? 0, language)} /{' '}
+            {sim.followerTarget === undefined
+              ? '—'
+              : formatExactCount(sim.followerTarget, language)}
+          </strong>
+        </div>
+      </div>
       <div className="field">
         <label htmlFor="post-sim-mode">{t('モード')}</label>
         <select
@@ -838,13 +929,13 @@ function EditSim({
           onChange={(e) => {
             const next = e.target.value as SimMode;
             setMode(next);
-            setStatus(next === 'off' ? 'stopped' : 'running');
-            if (next !== 'custom') setRules(makeRules(next));
+            setStatus(next === 'off' ? 'off' : 'running');
+            if (next === 'custom') setRules(sim.customRules ?? makeRules('custom'));
           }}
         >
-          {modes.map((m, i) => (
-            <option key={m} value={m}>
-              {t(names[i])}
+          {SIM_MODES.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m[language]}
             </option>
           ))}
         </select>
@@ -860,6 +951,7 @@ function EditSim({
           <option value="running">{t('再開・実行')}</option>
           <option value="paused">{t('一時停止')}</option>
           <option value="stopped">{t('停止')}</option>
+          {mode === 'off' && <option value="off">OFF</option>}
         </select>
       </div>
       <label>
@@ -877,12 +969,39 @@ function EditSim({
                 return;
               }
             }
-            let sim = post.sim;
-            if (!sim || reset || mode !== post.sim.mode)
-              sim = createSimulation(mode, now(), mode === 'custom' ? rules : undefined);
-            else sim = { ...sim, rules, status, enabled: mode !== 'off' };
-            sim.status = status;
-            await db.posts.update(post.id, { sim });
+            await db.transaction('rw', db.posts, async () => {
+              const latest = await db.posts.get(post.id);
+              if (!latest) throw new Error('投稿が見つかりません。');
+              const old = latest.sim;
+              const changed =
+                mode !== old.mode ||
+                (mode === 'custom' &&
+                  JSON.stringify(rules) !== JSON.stringify(old.customRules ?? old.rules));
+              const updated = reset
+                ? createSimulation(mode, now(), mode === 'custom' ? rules : undefined)
+                : changed ||
+                    (status === 'running' && ['completed', 'stopped', 'error'].includes(old.status))
+                  ? reconfigureSimulation(old, mode, now(), mode === 'custom' ? rules : undefined)
+                  : { ...old };
+              updated.source = 'post';
+              updated.configVersion = (old.configVersion ?? 1) + 1;
+              if (mode === 'off') {
+                updated.enabled = false;
+                updated.status = 'off';
+              } else if (status === 'paused' || status === 'stopped') updated.status = status;
+              else if (updated.status !== 'completed')
+                updated.status =
+                  updated.rules &&
+                  metrics.some(
+                    (metric) =>
+                      updated.rules[metric].enabled &&
+                      updated.rules[metric].delay > 0 &&
+                      (updated.nextAt[metric] ?? 0) > now(),
+                  )
+                    ? 'waiting'
+                    : 'running';
+              await db.posts.update(post.id, { sim: updated });
+            });
             close();
             alert(t('保存しました'));
           }}

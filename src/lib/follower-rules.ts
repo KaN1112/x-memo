@@ -1,4 +1,5 @@
 import { type FollowerMode, type FollowerRules, type FollowerState, type Account } from './model';
+import { pickRandomMode } from './modes';
 
 const presets: Record<FollowerMode, [number, number, number, number, number]> = {
   off: [0, 30, 60, 0, 0],
@@ -6,6 +7,7 @@ const presets: Record<FollowerMode, [number, number, number, number, number]> = 
   normal: [0.14, 10, 35, 60, 120],
   fast: [0.45, 3, 10, 250, 500],
   buzz: [0.8, 2, 5, 1000, 1500],
+  mega_viral: [0.95, 1, 2, 50000, 50000],
   random: [0.14, 10, 35, 60, 120],
   custom: [0.14, 10, 35, 60, 120],
 };
@@ -48,7 +50,7 @@ export function validateFollowerRules(rules: FollowerRules): string | null {
 export function createFollowerState(time = Date.now()): FollowerState {
   const seed = Math.floor(Math.random() * 0x7fffffff);
   const rules = makeFollowerRules('normal');
-  const randomMode = (['slow', 'normal', 'fast', 'buzz'] as const)[seed % 4];
+  const randomMode = pickRandomMode((seed % 1000) / 1000);
   return {
     mode: 'normal',
     linked: true,
