@@ -19,6 +19,7 @@ import { formatExactCount } from '@/lib/actions';
 import { useUI } from '@/lib/store';
 import { resolveMentionIds } from '@/lib/mentions';
 import { displayedFollowerCount, rebaseFollowerCount } from '@/lib/follower-rules';
+import { engagementScore } from '@/lib/follower-simulation';
 import { useT } from '@/lib/i18n';
 import {
   type Account,
@@ -838,6 +839,15 @@ function EditSim({
     [status, setStatus] = useState<Post['sim']['status']>(post.sim?.status ?? 'off');
   const [reset, setReset] = useState(false);
   const sim = current.sim;
+  const earnedFollowers = owner?.followerSim?.earnedByPost[post.id] ?? 0;
+  const estimatedFollowers =
+    sim.actualMode === 'mega_viral'
+      ? (sim.followerTarget ?? 50_000)
+      : Math.max(sim.followerTarget ?? 0, Math.floor(engagementScore(current, {}) * 0.03));
+  const followerGoal = Math.max(
+    earnedFollowers,
+    Math.min(owner?.followerSim?.rules.maxPerPost ?? 50_000, estimatedFollowers),
+  );
   const nextAt = Math.min(
     ...metrics
       .filter((metric) => sim.rules[metric].enabled && sim.increments[metric] < sim.targets[metric])
@@ -914,10 +924,8 @@ function EditSim({
         <div>
           <span>{t('獲得フォロワー')}</span>
           <strong>
-            {formatExactCount(owner?.followerSim?.earnedByPost[post.id] ?? 0, language)} /{' '}
-            {sim.followerTarget === undefined
-              ? '—'
-              : formatExactCount(sim.followerTarget, language)}
+            {formatExactCount(earnedFollowers, language)} /{' '}
+            {formatExactCount(followerGoal, language)}
           </strong>
         </div>
       </div>

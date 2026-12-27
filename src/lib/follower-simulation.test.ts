@@ -109,7 +109,7 @@ describe('automatic follower simulation', () => {
       sim: {
         ...post.sim,
         trend: 'viral',
-        followerTarget: 20,
+        followerTarget: 0,
         increments: { ...post.sim.increments, views: 1000, likes: 200 },
       },
     });

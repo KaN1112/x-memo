@@ -77,11 +77,12 @@ export function advanceFollowerState(
   for (const candidate of candidates) {
     const age = Math.max(0, time - candidate.createdAt) / 1000;
     const mega = candidate.mode === 'mega_viral';
+    const adaptiveTarget = mega
+      ? (candidate.followerTarget ?? 50_000)
+      : Math.max(candidate.followerTarget ?? 0, Math.floor(candidate.score * 0.03));
     const cap = Math.min(
       mode === 'custom' ? rules.maxPerPost : mega ? 50_000 : rules.maxPerPost,
-      candidate.followerTarget && candidate.followerTarget > 0
-        ? candidate.followerTarget
-        : Infinity,
+      adaptiveTarget,
     );
     if (
       age > (mega ? Math.max(rules.duration, 3 * 86400) : rules.duration) ||
