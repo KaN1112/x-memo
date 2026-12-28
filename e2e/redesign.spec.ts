@@ -77,6 +77,12 @@ test('exact timeline counts align with the text and stay on one row', async ({ p
       await page.setViewportSize({ width, height: 844 });
       const bounds = await article.locator('.post-actions').evaluate((bar) => {
         const counts = [...bar.querySelectorAll<HTMLElement>('.count')];
+        const actionCenters = [...bar.querySelectorAll<HTMLButtonElement>('.action')].map(
+          (button) => {
+            const bounds = button.getBoundingClientRect();
+            return bounds.top + bounds.height / 2;
+          },
+        );
         const rect = bar.getBoundingClientRect();
         return {
           left: rect.left,
@@ -87,6 +93,7 @@ test('exact timeline counts align with the text and stay on one row', async ({ p
           textLeft: bar.closest('.post-body')!.querySelector('.post-text')!.getBoundingClientRect()
             .left,
           countHeights: counts.map((count) => count.getBoundingClientRect().height),
+          actionCenters,
         };
       });
       expect(bounds.labels).toEqual(['14,500', '103,000', '12,042,000']);
@@ -96,6 +103,7 @@ test('exact timeline counts align with the text and stay on one row', async ({ p
       expect(bounds.right).toBeLessThanOrEqual(width);
       expect(bounds.documentWidth).toBeLessThanOrEqual(width);
       expect(Math.max(...bounds.countHeights)).toBeLessThan(bounds.barHeight);
+      expect(Math.max(...bounds.actionCenters) - Math.min(...bounds.actionCenters)).toBeLessThan(1);
       if (theme === 'black' && width === 320)
         await page.screenshot({ path: 'test-results/engagement-black-320.png' });
     }

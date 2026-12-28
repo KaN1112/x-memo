@@ -1489,6 +1489,8 @@ select:focus-visible {
 }
 .repost-menu-wrap {
   position: relative;
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
 .detail-stat-link {
