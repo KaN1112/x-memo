@@ -8,10 +8,11 @@ import {
 } from './simulation-rules';
 import { pickRandomMode, parseMode } from './modes';
 import { runFollowerTick } from './follower-simulation';
+import { rebaseOverridesAfterSimulationReset } from './counts';
 export { makeRules } from './simulation-rules';
+export { displayedCounts } from './counts';
 import {
   type AppPrefs,
-  type Counts,
   type Metric,
   type Post,
   type SimMode,
@@ -297,14 +298,6 @@ export function advanceSimulation(
   sim.updatedAt = time;
   return { ...post, sim };
 }
-export function displayedCounts(post: Post, actual: Counts): Counts {
-  return Object.fromEntries(
-    metrics.map((metric) => [
-      metric,
-      (post.base?.[metric] ?? 0) + (post.sim?.increments[metric] ?? 0) + actual[metric],
-    ]),
-  ) as Counts;
-}
 export async function runSimulationTick(prefs: AppPrefs) {
   const execute = async () => {
     const time = now();
@@ -346,5 +339,6 @@ export function resetSimulation(post: Post): Post {
   return {
     ...post,
     sim,
+    countOverrides: rebaseOverridesAfterSimulationReset(post),
   };
 }

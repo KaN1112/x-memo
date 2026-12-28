@@ -1,6 +1,7 @@
 import { db } from './db';
 import { createFollowerState, displayedFollowerCount, makeFollowerRules } from './follower-rules';
 import { megaPhase } from './simulation-rules';
+import { displayedCounts } from './counts';
 import {
   type Account,
   type AppPrefs,
@@ -9,6 +10,7 @@ import {
   type FollowerState,
   type Post,
   id,
+  zeroCounts,
 } from './model';
 
 export interface FollowerCandidate {
@@ -35,16 +37,13 @@ export function engagementScore(
   post: Post,
   actual: { views?: number; likes?: number; replies?: number; reposts?: number; quotes?: number },
 ): number {
-  const count = (metric: keyof typeof post.base) =>
-    (post.base[metric] ?? 0) +
-    (post.sim?.increments[metric] ?? 0) +
-    (actual[metric as keyof typeof actual] ?? 0);
+  const counts = displayedCounts(post, { ...zeroCounts(), ...actual });
   return (
-    count('views') * 0.25 +
-    count('likes') * 3 +
-    count('replies') * 5 +
-    count('reposts') * 6 +
-    count('quotes') * 8
+    counts.views * 0.25 +
+    counts.likes * 3 +
+    counts.replies * 5 +
+    counts.reposts * 6 +
+    counts.quotes * 8
   );
 }
 

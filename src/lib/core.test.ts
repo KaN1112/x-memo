@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import { db } from './db';
 import {
@@ -24,6 +24,7 @@ import {
 import { defaultPrefs, id, zeroCounts } from './model';
 import { exportBackup, importBackup } from './backup';
 import { formatExactCount, safeCount } from './actions';
+import { overwriteDisplayedCounts } from './counts';
 
 beforeEach(async () => {
   for (const table of db.tables) await table.clear();
@@ -83,6 +84,43 @@ describe('local accounts and posts', () => {
     await importBackup(file, 'replace');
     expect(await db.accounts.count()).toBe(1);
     expect((await db.posts.toArray())[0].body).toBe('Backup me');
+  });
+  it('keeps current appearance on replace import and restores displayed count overrides', async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    try {
+      const account = await createAccount({ name: 'Backup', handle: 'appearance_backup' });
+      const post = await createPost(account.id, 'Backup counts', defaultPrefs);
+      const actual = zeroCounts();
+      await db.posts.update(post.id, {
+        countOverrides: overwriteDisplayedCounts(post, actual, { ...zeroCounts(), likes: 11_000 }),
+      });
+      values.set(
+        'xmemo-ui',
+        JSON.stringify({
+          state: { activeId: account.id, prefs: { ...defaultPrefs, language: 'en' } },
+          version: 3,
+        }),
+      );
+      const backup = await exportBackup();
+      await importBackup(
+        new File([backup], 'appearance.zip', { type: 'application/zip' }),
+        'replace',
+        { ...defaultPrefs, theme: 'black', syncSystem: false },
+      );
+      const restoredUI = JSON.parse(values.get('xmemo-ui')!);
+      expect(restoredUI.state.prefs.theme).toBe('black');
+      expect(restoredUI.state.prefs.syncSystem).toBe(false);
+      expect(restoredUI.state.prefs.language).toBe('en');
+      const restored = (await db.posts.get(post.id))!;
+      expect(displayedCounts(restored, actual).likes).toBe(11_000);
+      expect(restored.countOverrides?.likes?.value).toBe(11_000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it('imports a version 4 backup without rerolling simulated counts', async () => {
     const account = await createAccount({ name: 'Legacy', handle: 'legacy' });

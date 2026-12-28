@@ -20,11 +20,17 @@ import { useUI } from '@/lib/store';
 import { resolveMentionIds } from '@/lib/mentions';
 import { displayedFollowerCount, rebaseFollowerCount } from '@/lib/follower-rules';
 import { engagementScore } from '@/lib/follower-simulation';
+import {
+  displayedCounts,
+  overwriteDisplayedCounts,
+  rebaseOverridesAfterSimulationReset,
+} from '@/lib/counts';
 import { useT } from '@/lib/i18n';
 import {
   type Account,
   type AppPrefs,
   type BookmarkFolder,
+  type Counts,
   type Draft,
   type Metric,
   type Post,
@@ -32,6 +38,7 @@ import {
   id,
   metrics,
   now,
+  zeroCounts,
 } from '@/lib/model';
 import { Avatar, BadgeMark, Composer, MentionInput } from './UI';
 import { SimRulesEditor } from './SimRulesEditor';
@@ -738,6 +745,16 @@ function EditPost({
     </div>
   );
 }
+async function localEngagementCounts(postId: string): Promise<Counts> {
+  const [likes, reposts, bookmarks, replies, quotes] = await Promise.all([
+    db.likes.where('postId').equals(postId).count(),
+    db.reposts.where('postId').equals(postId).count(),
+    db.bookmarks.where('postId').equals(postId).count(),
+    db.posts.where('replyToId').equals(postId).count(),
+    db.posts.where('quoteId').equals(postId).count(),
+  ]);
+  return { ...zeroCounts(), likes, reposts, bookmarks, replies, quotes };
+}
 function EditCounts({
   post,
   close,
@@ -748,11 +765,35 @@ function EditCounts({
   alert: (s: string) => void;
 }) {
   const t = useT();
+  const current = useLiveQuery(() => db.posts.get(post.id), [post.id]) ?? post;
+  const actual = useLiveQuery(() => localEngagementCounts(post.id), [post.id]);
+  const [editMode, setEditMode] = useState<'display' | 'base'>('display');
+  const [desired, setDesired] = useState<Counts | null>(null);
   const [base, setBase] = useState(post.base);
+  if (!actual) return <p className="help">{t('数値を読み込み中')}</p>;
+  const displayed = desired ?? displayedCounts(current, actual);
+  const values = editMode === 'display' ? displayed : base;
   return (
     <div>
+      <div className="field">
+        <label htmlFor="count-edit-mode">{t('編集方法')}</label>
+        <select
+          id="count-edit-mode"
+          value={editMode}
+          onChange={(event) => setEditMode(event.target.value as typeof editMode)}
+        >
+          <option value="display">{t('表示数を上書き')}</option>
+          <option value="base">{t('手動基準値を編集')}</option>
+        </select>
+      </div>
       <p className="help">
-        {t('手動設定値です。実際のローカル操作数と自動シミュレーション数は別に保存されます。')}
+        {editMode === 'display'
+          ? t(
+              '現在の表示数を指定します。以後の自動増加とローカル操作は指定値から反映され、履歴は維持されます。',
+            )
+          : t(
+              '手動基準値を編集します。表示数の上書きは解除され、自動増加とローカル操作数が加算されます。',
+            )}
       </p>
       {metrics.map((metric) => (
         <div className="field" key={metric}>
@@ -762,25 +803,57 @@ function EditCounts({
             type="number"
             min="0"
             step="1"
-            value={base[metric]}
-            onChange={(e) => setBase({ ...base, [metric]: +e.target.value })}
+            value={values[metric]}
+            onChange={(e) => {
+              const next = { ...values, [metric]: +e.target.value };
+              if (editMode === 'display') setDesired(next);
+              else setBase(next);
+            }}
           />
         </div>
       ))}
-      <button
-        className="primary"
-        onClick={async () => {
-          if (metrics.some((metric) => safeCount(base[metric]) === null)) {
-            alert(t('数値は0以上の安全な整数で入力してください'));
-            return;
-          }
-          await db.posts.update(post.id, { base: clampCounts(base) });
-          close();
-          alert(t('保存しました'));
-        }}
-      >
-        {t('保存')}
-      </button>
+      <div className="modal-footer">
+        {current.countOverrides && (
+          <button
+            className="outline"
+            onClick={async () => {
+              await db.posts.update(post.id, { countOverrides: undefined });
+              close();
+              alert(t('表示数の上書きを解除しました'));
+            }}
+          >
+            {t('上書きを解除')}
+          </button>
+        )}
+        <button
+          className="primary"
+          onClick={async () => {
+            if (metrics.some((metric) => safeCount(values[metric]) === null)) {
+              alert(t('数値は0以上の安全な整数で入力してください'));
+              return;
+            }
+            await db.transaction('rw', [db.posts, db.likes, db.reposts, db.bookmarks], async () => {
+              const latest = await db.posts.get(post.id);
+              if (!latest) throw new Error('投稿が見つかりません。');
+              if (editMode === 'display') {
+                const latestActual = await localEngagementCounts(post.id);
+                await db.posts.update(post.id, {
+                  countOverrides: overwriteDisplayedCounts(latest, latestActual, values),
+                });
+              } else {
+                await db.posts.update(post.id, {
+                  base: clampCounts(values),
+                  countOverrides: undefined,
+                });
+              }
+            });
+            close();
+            alert(t('保存しました'));
+          }}
+        >
+          {t('保存')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -1008,7 +1081,12 @@ function EditSim({
                   )
                     ? 'waiting'
                     : 'running';
-              await db.posts.update(post.id, { sim: updated });
+              await db.posts.update(post.id, {
+                sim: updated,
+                ...(reset && latest.countOverrides
+                  ? { countOverrides: rebaseOverridesAfterSimulationReset(latest) }
+                  : {}),
+              });
             });
             close();
             alert(t('保存しました'));

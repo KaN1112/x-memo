@@ -160,7 +160,9 @@ export function SettingsPage({
               '背景と文字の配色',
               <select
                 value={prefs.theme}
-                onChange={(e) => setPrefs({ theme: e.target.value as typeof prefs.theme })}
+                onChange={(e) =>
+                  setPrefs({ theme: e.target.value as typeof prefs.theme, syncSystem: false })
+                }
               >
                 <option value="light">{t('デフォルト')}</option>
                 <option value="dim">{t('ダークブルー')}</option>
@@ -481,7 +483,7 @@ export function SettingsPage({
                   )
                     return;
                   try {
-                    await importBackup(file, importMode);
+                    await importBackup(file, importMode, prefs);
                     alert('インポートしました。画面を更新します。');
                     location.reload();
                   } catch (error) {

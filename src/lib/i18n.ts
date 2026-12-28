@@ -2,6 +2,16 @@
 import { useUI } from './store';
 
 const english: Record<string, string> = {
+  編集方法: 'Edit mode',
+  表示数を上書き: 'Set displayed totals',
+  手動基準値を編集: 'Edit manual base counts',
+  数値を読み込み中: 'Loading counts',
+  '現在の表示数を指定します。以後の自動増加とローカル操作は指定値から反映され、履歴は維持されます。':
+    'Set the currently displayed totals. Future simulated growth and local actions continue from these values; their histories remain intact.',
+  '手動基準値を編集します。表示数の上書きは解除され、自動増加とローカル操作数が加算されます。':
+    'Edit manual base counts. This clears displayed total overrides, then adds simulation and local actions.',
+  上書きを解除: 'Clear overrides',
+  表示数の上書きを解除しました: 'Displayed total overrides cleared',
   選択中のモード: 'Selected mode',
   実際に実行中のモード: 'Running mode',
   設定の適用元: 'Setting source',

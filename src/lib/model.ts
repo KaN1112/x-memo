@@ -130,11 +130,17 @@ export interface Post {
   pollId?: string;
   mediaIds: string[];
   base: Counts;
+  countOverrides?: Partial<Record<Metric, CountOverride>>;
   sim: SimState;
   archived?: boolean;
   category?: string;
   tags?: string[];
   checklist?: { id: string; text: string; done: boolean }[];
+}
+export interface CountOverride {
+  value: number;
+  simAtSet: number;
+  actualAtSet: number;
 }
 export interface Media {
   id: string;

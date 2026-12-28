@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { z } from 'zod';
 import { db } from './db';
-import { defaultPrefs, id, metrics, type Account, type Post } from './model';
+import { defaultPrefs, id, metrics, type Account, type AppPrefs, type Post } from './model';
 import { makeRules, rebalanceMegaSimulation, upgradeLegacySimulation } from './simulation-rules';
 import { SIM_MODES, parseMode } from './modes';
 import { createFollowerState } from './follower-rules';
@@ -134,6 +134,11 @@ const accountSchema = z
     followerSim: followerStateSchema.optional(),
   })
   .passthrough();
+const countOverrideSchema = z.object({
+  value: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  simAtSet: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  actualAtSet: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+});
 const postSchema = z
   .object({
     id: z.string(),
@@ -142,6 +147,18 @@ const postSchema = z
     createdAt: z.number(),
     mediaIds: z.array(z.string()),
     base: countsSchema,
+    countOverrides: z
+      .object({
+        likes: countOverrideSchema,
+        replies: countOverrideSchema,
+        reposts: countOverrideSchema,
+        quotes: countOverrideSchema,
+        bookmarks: countOverrideSchema,
+        views: countOverrideSchema,
+      })
+      .partial()
+      .strict()
+      .optional(),
     sim: z
       .object({
         enabled: z.boolean(),
@@ -380,7 +397,11 @@ export function downloadBlob(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-export async function importBackup(file: File, mode: 'replace' | 'merge') {
+export async function importBackup(
+  file: File,
+  mode: 'replace' | 'merge',
+  appearancePrefs?: Pick<AppPrefs, 'theme' | 'accent' | 'fontScale' | 'syncSystem'>,
+) {
   if (file.size > 500 * 1024 * 1024) throw new Error('バックアップは500MB以下にしてください。');
   const zip = await JSZip.loadAsync(file);
   const manifestFile = zip.file('manifest.json'),
@@ -557,10 +578,22 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
       data.accounts.some((account) => account.id === manifest.ui?.activeId)
         ? manifest.ui!.activeId
         : String(data.accounts[0]?.id ?? '');
+    const restoredPrefs = manifest.ui?.prefs ?? storedUI()?.prefs ?? defaultPrefs;
     localStorage.setItem(
       'xmemo-ui',
       JSON.stringify({
-        state: { activeId, prefs: manifest.ui?.prefs ?? storedUI()?.prefs ?? defaultPrefs },
+        state: {
+          activeId,
+          prefs: appearancePrefs
+            ? {
+                ...restoredPrefs,
+                theme: appearancePrefs.theme,
+                accent: appearancePrefs.accent,
+                fontScale: appearancePrefs.fontScale,
+                syncSystem: appearancePrefs.syncSystem,
+              }
+            : restoredPrefs,
+        },
         version: manifest.schemaVersion === 4 ? 0 : 3,
       }),
     );

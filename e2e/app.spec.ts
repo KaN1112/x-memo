@@ -118,6 +118,79 @@ test('profile, counts, bookmark, search and theme', async ({ page }) => {
     .selectOption('black');
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
 });
+
+test('replace import keeps the current theme editable and count overrides persist', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.goto('/');
+  await page.getByLabel('表示名').fill('Restore');
+  await page.getByLabel('ユーザーID').fill('restore');
+  await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  await page.getByLabel('投稿内容').fill('Override example');
+  await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
+  const article = page.getByRole('article').filter({ hasText: 'Override example' });
+  await article.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: '自動エンゲージメント設定' }).click();
+  await page.getByRole('dialog').getByLabel('モード').selectOption('off');
+  await page.getByRole('dialog').getByRole('button', { name: '保存' }).click();
+  await article.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: 'エンゲージメントを編集' }).click();
+  await page.getByRole('dialog').getByLabel('いいね').fill('11000');
+  await page.getByRole('dialog').getByRole('button', { name: '保存' }).click();
+  await expect(article.getByRole('button', { name: 'いいね' })).toContainText('11,000');
+  await article.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: 'エンゲージメントを編集' }).click();
+  await expect(page.getByRole('dialog').getByLabel('いいね')).toHaveValue('11000');
+  await page.getByRole('dialog').getByLabel('いいね').fill('3');
+  await page.getByRole('dialog').getByRole('button', { name: '保存' }).click();
+  await expect(article.getByRole('button', { name: 'いいね' })).toContainText('3');
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button', { name: 'データ管理' }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '全データをエクスポート' }).click();
+  const download = await downloadPromise;
+  await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
+  const theme = page.locator('.setting-row').filter({ hasText: 'テーマ' }).locator('select');
+  await theme.selectOption('black');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await page.getByRole('button', { name: 'データ管理' }).click();
+  await page.locator('.field select').selectOption('replace');
+  page.on('dialog', (dialog) => dialog.accept());
+  const reloadPromise = page.waitForEvent('load');
+  await page.locator('input[type=file][accept^=".zip"]').setInputFiles(await download.path());
+  await reloadPromise;
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
+  await expect(theme).toHaveValue('black');
+  await theme.selectOption('dim');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(21, 32, 43)');
+  const systemSync = page
+    .locator('.setting-row')
+    .filter({ hasText: 'システムテーマと同期' })
+    .locator('input[type=checkbox]');
+  await systemSync.check();
+  await theme.selectOption('black');
+  await expect(systemSync).not.toBeChecked();
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await theme.selectOption('dim');
+  await page.getByRole('button', { name: 'ホーム', exact: true }).click();
+  await expect(
+    page
+      .getByRole('article')
+      .filter({ hasText: 'Override example' })
+      .getByRole('button', { name: 'いいね' }),
+  ).toContainText('3');
+  await page.reload();
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(21, 32, 43)');
+  await expect(
+    page
+      .getByRole('article')
+      .filter({ hasText: 'Override example' })
+      .getByRole('button', { name: 'いいね' }),
+  ).toContainText('3');
+});
 test('media, edit, reply, delete and backup', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('表示名').fill('Writer');

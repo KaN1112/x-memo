@@ -40,8 +40,9 @@ import {
   toggleReaction,
 } from '@/lib/actions';
 import { runSimulationTick } from '@/lib/simulation';
+import { displayedCounts } from '@/lib/counts';
 import { displayedFollowerCount } from '@/lib/follower-rules';
-import { type Account, type Notification, type Post, id, now } from '@/lib/model';
+import { type Account, type Notification, type Post, id, now, zeroCounts } from '@/lib/model';
 import { useUI } from '@/lib/store';
 import { tr, useT } from '@/lib/i18n';
 import {
@@ -509,7 +510,7 @@ export default function App() {
     if (sort === 'old') result.sort((a, b) => a.createdAt - b.createdAt);
     else if (sort === 'popular')
       result.sort(
-        (a, b) => b.base.likes + b.sim.increments.likes - (a.base.likes + a.sim.increments.likes),
+        (a, b) => displayedCounts(b, zeroCounts()).likes - displayedCounts(a, zeroCounts()).likes,
       );
     else if (sort === 'random') result.sort((a, b) => a.id.localeCompare(b.id));
     return result;
@@ -562,9 +563,7 @@ export default function App() {
     if (sort === 'popular')
       entries.sort(
         (a, b) =>
-          b.post.base.likes +
-          b.post.sim.increments.likes -
-          (a.post.base.likes + a.post.sim.increments.likes),
+          displayedCounts(b.post, zeroCounts()).likes - displayedCounts(a.post, zeroCounts()).likes,
       );
     return entries.slice(0, limit * 2);
   }, [
@@ -604,7 +603,7 @@ export default function App() {
     );
     if (searchTab === '話題')
       result = result.sort(
-        (a, b) => b.base.likes + b.sim.increments.likes - (a.base.likes + a.sim.increments.likes),
+        (a, b) => displayedCounts(b, zeroCounts()).likes - displayedCounts(a, zeroCounts()).likes,
       );
     return result;
   }, [posts, search, searchTab]);
