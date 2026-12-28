@@ -185,6 +185,18 @@ export default function App() {
   const trendsManual = useLiveQuery(() => db.trends.toArray(), []) ?? EMPTY;
   const active = accounts.find((a) => a.id === activeId) ?? accounts[0];
   useEffect(() => {
+    if (page !== 'notifications' || !active?.id) return;
+    const unreadIds = notifications
+      .filter((notification) => notification.accountId === active.id && !notification.read)
+      .map((notification) => notification.id);
+    if (!unreadIds.length) return;
+    void db.notifications
+      .where('id')
+      .anyOf(unreadIds)
+      .modify({ read: true })
+      .catch(() => setToast('通知の既読状態を保存できませんでした'));
+  }, [page, active?.id, notifications]);
+  useEffect(() => {
     if (accounts.length && !activeId) setActiveId(accounts[0].id);
   }, [accounts, activeId, setActiveId]);
   useEffect(() => {

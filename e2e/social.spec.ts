@@ -43,13 +43,21 @@ test('mentions, repost menu, quote card and notification destinations', async ({
 
   await page.locator('.account-switch').click();
   await page.locator('.popover .menu-item').filter({ hasText: 'Alice' }).click();
-  await page.getByRole('button', { name: '通知', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.bottom-nav .nav-unread')).toBeVisible();
+  await page.locator('.bottom-nav').getByRole('button', { name: '通知' }).click();
+  await expect(page.locator('.bottom-nav .nav-unread')).toHaveCount(0);
+  await expect(page.locator('.notification-row.unread')).toHaveCount(0);
   const quoteNotification = page.locator('.notification-row').filter({ hasText: '引用' });
   await expect(quoteNotification).toBeVisible();
   await quoteNotification.click();
   await expect(page.locator('.post-detail')).toContainText('Quote from Bob');
   await page.getByRole('button', { name: '戻る' }).click();
   await expect(quoteNotification).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.bottom-nav .nav-unread')).toHaveCount(0);
+  await page.locator('.bottom-nav').getByRole('button', { name: '通知' }).click();
+  await expect(page.locator('.notification-row.unread')).toHaveCount(0);
 });
 
 test('Mega Viral mode changes the stored simulation and grows quickly', async ({ page }) => {
