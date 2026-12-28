@@ -277,14 +277,20 @@ select:focus-visible {
 }
 .composer textarea {
   width: 100%;
-  resize: vertical;
+  resize: none;
   min-height: 57px;
+  max-height: min(42dvh, 360px);
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
   font-size: 1.3rem;
+  line-height: 1.5;
+  caret-color: var(--accent);
   padding: 5px 0;
+}
+.composer-dialog textarea {
+  min-height: 120px;
 }
 .composer-actions {
   display: flex;
@@ -292,6 +298,22 @@ select:focus-visible {
   gap: 12px;
   border-top: 1px solid var(--border);
   padding-top: 10px;
+}
+.composer-actions .primary,
+.composer-actions .muted {
+  flex: none;
+  white-space: nowrap;
+}
+.composer-actions .primary {
+  min-height: 38px;
+  padding: 8px 16px;
+}
+@media (max-width: 650px) {
+  .composer-dialog .composer-actions {
+    width: calc(100% + 52px);
+    margin-left: -52px;
+    gap: 4px;
+  }
 }
 .icon-button {
   display: inline-grid;

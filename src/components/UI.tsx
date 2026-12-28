@@ -362,6 +362,7 @@ export function MentionInput({
   id,
   className,
   multiline = false,
+  autoResize = false,
   maxLength,
   onKeyDown,
 }: {
@@ -372,12 +373,19 @@ export function MentionInput({
   id?: string;
   className?: string;
   multiline?: boolean;
+  autoResize?: boolean;
   maxLength?: number;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
 }) {
   const t = useT();
   const accounts = useLiveQuery(() => db.accounts.toArray(), []) ?? [];
   const ref = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!autoResize || !multiline || !(ref.current instanceof HTMLTextAreaElement)) return;
+    const field = ref.current;
+    field.style.height = 'auto';
+    field.style.height = `${field.scrollHeight}px`;
+  }, [autoResize, multiline, value]);
   const [query, setQuery] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const candidates =
@@ -1091,11 +1099,12 @@ export function Composer({
     }
   };
   return (
-    <div className={`composer ${compact ? '' : 'inline'}`}>
+    <div className={`composer ${compact ? 'composer-dialog' : 'inline'}`}>
       <Avatar account={account} />
       <div className="composer-main">
         <MentionInput
           multiline
+          autoResize
           ariaLabel={t('投稿内容')}
           placeholder={t(placeholder)}
           value={body}

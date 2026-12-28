@@ -7,6 +7,49 @@ async function createFirst(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'アカウントを作成' }).click();
 }
 
+test('mobile composer keeps entered text readable and submit label on one line', async ({
+  page,
+}) => {
+  await createFirst(page);
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
+  await page
+    .locator('.setting-row')
+    .filter({ hasText: 'テーマ' })
+    .locator('select')
+    .selectOption('black');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.fab').click();
+  const dialog = page.getByRole('dialog', { name: 'ポストする' });
+  const input = dialog.getByRole('textbox', { name: '投稿内容' });
+  await input.fill('投稿の内容を確認できるようにします。'.repeat(8));
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    const metrics = await dialog.evaluate((element) => {
+      const field = element.querySelector('textarea')!;
+      const submit = element.querySelector('.composer-actions .primary')!;
+      const fieldStyle = getComputedStyle(field);
+      const button = submit.getBoundingClientRect();
+      return {
+        color: fieldStyle.color,
+        fieldHeight: field.clientHeight,
+        buttonHeight: button.height,
+        buttonRight: button.right,
+        buttonTextWidth: submit.scrollWidth,
+        buttonWidth: submit.clientWidth,
+        documentWidth: document.documentElement.scrollWidth,
+      };
+    });
+    expect(metrics.color).toBe('rgb(231, 233, 234)');
+    expect(metrics.fieldHeight).toBeGreaterThan(120);
+    expect(metrics.buttonHeight).toBeLessThan(50);
+    expect(metrics.buttonTextWidth).toBeLessThanOrEqual(metrics.buttonWidth);
+    expect(metrics.buttonRight).toBeLessThanOrEqual(width);
+    expect(metrics.documentWidth).toBeLessThanOrEqual(width);
+    if (width === 390) await page.screenshot({ path: 'test-results/composer-black-390.png' });
+  }
+});
+
 test('drawer, settings, profile editor and responsive themes', async ({ page }) => {
   await createFirst(page);
   await page.getByRole('button', { name: '設定', exact: true }).click();
@@ -71,13 +114,11 @@ test('drawer, settings, profile editor and responsive themes', async ({ page }) 
     ctx.fillRect(1400, 0, 100, 500);
     return canvas.toDataURL('image/png').split(',')[1];
   });
-  await dialog
-    .locator('#profile-header')
-    .setInputFiles({
-      name: 'banner.png',
-      mimeType: 'image/png',
-      buffer: Buffer.from(banner, 'base64'),
-    });
+  await dialog.locator('#profile-header').setInputFiles({
+    name: 'banner.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(banner, 'base64'),
+  });
   const avatar = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==',
     'base64',
