@@ -1,5 +1,11 @@
 import { db } from './db';
-import { makeRules } from './simulation-rules';
+import {
+  makeRules,
+  megaDuration,
+  megaPhase,
+  MEGA_BALANCE_VERSION,
+  rebalanceMegaSimulation,
+} from './simulation-rules';
 import { pickRandomMode, parseMode } from './modes';
 import { runFollowerTick } from './follower-simulation';
 export { makeRules } from './simulation-rules';
@@ -61,6 +67,10 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
     effectiveMode === 'custom' ? (custom ?? makeRules('custom')) : makeRules(effectiveMode);
   const error = validateRules(rules);
   if (error) throw new Error(error);
+  if (effectiveMode === 'mega_viral') {
+    const duration = megaDuration(seed);
+    for (const metric of metrics) rules[metric].duration = duration;
+  }
   const sim: SimState = {
     unit: 'seconds',
     enabled: mode !== 'off',
@@ -68,6 +78,7 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
     actualMode: effectiveMode,
     source: 'global',
     configVersion: 1,
+    megaBalanceVersion: effectiveMode === 'mega_viral' ? MEGA_BALANCE_VERSION : undefined,
     customRules: effectiveMode === 'custom' ? rules : undefined,
     carry: zeroCounts(),
     status:
@@ -99,7 +110,10 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
             : chance < 0.97
               ? trends[4]
               : trends[5];
-  const megaReach = effectiveMode === 'mega_viral' ? roll(sim) : 0;
+  const megaReach =
+    effectiveMode === 'mega_viral'
+      ? roll(sim) * (0.35 + 0.65 * ((rules.views.duration - 900) / 2700))
+      : 0;
   for (const metric of metrics) {
     const rule = sim.rules[metric];
     const targetRange = Math.max(0, rule.maxTarget - rule.minTarget);
@@ -117,8 +131,13 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
     if (mode === 'fast' && metric === 'views') sim.targets.views = Math.max(4, sim.targets.views);
     sim.speeds[metric] =
       effectiveMode === 'mega_viral'
-        ? megaRates[metric][0] +
-          (megaRates[metric][1] - megaRates[metric][0]) * (0.3 + 0.7 * megaReach) * roll(sim)
+        ? Math.max(
+            megaRates[metric][0],
+            Math.min(
+              megaRates[metric][1],
+              (sim.targets[metric] / (rule.duration * 0.86)) * (0.9 + 0.2 * roll(sim)),
+            ),
+          )
         : rule.minInterval + roll(sim) * Math.max(0, rule.maxInterval - rule.minInterval);
     sim.nextAt[metric] =
       time +
@@ -130,7 +149,7 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
     effectiveMode === 'off'
       ? undefined
       : effectiveMode === 'mega_viral'
-        ? Math.round(500 + 49_500 * megaReach * (0.8 + 0.2 * roll(sim)))
+        ? Math.round(100 + 4900 * Math.pow(megaReach, 1.2) * (0.85 + 0.15 * roll(sim)))
         : Math.round(sim.targets.views * 0.025 * (0.3 + roll(sim) * 0.7));
   if (mode !== 'off' && metrics.every((metric) => sim.targets[metric] === 0))
     sim.status = 'completed';
@@ -185,19 +204,6 @@ function nextInterval(sim: SimState, metric: Metric, at: number): number {
       multiplier,
   );
 }
-function megaPhase(progress: number, seed: number): number {
-  const p = Math.max(0, Math.min(1, progress));
-  const base =
-    p < 0.12
-      ? 0.35 + p * 7
-      : p < 0.35
-        ? 1.2 + (p - 0.12) * 1.3
-        : p < 0.7
-          ? 1.5 - (p - 0.35) * 3.3
-          : 0.35 - (p - 0.7) * 0.65;
-  const secondPeak = seed % 5 === 0 ? 0.55 * Math.exp(-Math.pow((p - 0.62) / 0.055, 2)) : 0;
-  return Math.max(0.08, base + secondPeak);
-}
 function megaPhaseSeconds(sim: SimState, metric: Metric, start: number, end: number): number {
   const durationMs = sim.rules[metric].duration * 1000;
   const from = Math.max(start, sim.startedAt);
@@ -212,6 +218,10 @@ function megaPhaseSeconds(sim: SimState, metric: Metric, start: number, end: num
   return ((total / steps) * (to - from)) / 1000;
 }
 function completed(sim: SimState, time: number) {
+  if (sim.actualMode === 'mega_viral') {
+    const duration = sim.rules.views.duration * (sim.unit === 'seconds' ? 1000 : 60000);
+    if (time >= sim.startedAt + duration) return true;
+  }
   return metrics.every((metric) => {
     const rule = sim.rules[metric];
     return (
@@ -230,9 +240,11 @@ export function advanceSimulation(
   maxSteps = 1,
 ): Post | null {
   const sim = structuredClone(post.sim);
+  const rebalanced = rebalanceMegaSimulation(sim, time);
+  if (rebalanced && sim.status === 'completed') return { ...post, sim };
   if (!sim.enabled || !['running', 'waiting'].includes(sim.status)) return null;
   const multiplier = sim.unit === 'seconds' ? 1000 : 60000;
-  let changed = false;
+  let changed = rebalanced;
   if (sim.actualMode === 'mega_viral') {
     sim.carry ??= zeroCounts();
     for (const metric of metrics) {

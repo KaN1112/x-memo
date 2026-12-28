@@ -71,6 +71,7 @@ export interface SimState {
   actualMode?: Exclude<SimMode, 'random'>;
   source?: 'global' | 'account' | 'post' | 'legacy';
   configVersion?: number;
+  megaBalanceVersion?: number;
   customRules?: SimRules;
   carry?: Counts;
   followerTarget?: number;

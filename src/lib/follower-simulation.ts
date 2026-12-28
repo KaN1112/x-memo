@@ -1,5 +1,6 @@
 import { db } from './db';
 import { createFollowerState, displayedFollowerCount, makeFollowerRules } from './follower-rules';
+import { megaPhase } from './simulation-rules';
 import {
   type Account,
   type AppPrefs,
@@ -17,6 +18,8 @@ export interface FollowerCandidate {
   trend: Post['sim']['trend'];
   mode?: Post['sim']['actualMode'];
   followerTarget?: number;
+  duration?: number;
+  seed?: number;
 }
 
 function roll(state: FollowerState): number {
@@ -78,23 +81,25 @@ export function advanceFollowerState(
     const age = Math.max(0, time - candidate.createdAt) / 1000;
     const mega = candidate.mode === 'mega_viral';
     const adaptiveTarget = mega
-      ? (candidate.followerTarget ?? 50_000)
+      ? mode === 'custom'
+        ? rules.maxPerPost
+        : (candidate.followerTarget ?? 5_000)
       : Math.max(candidate.followerTarget ?? 0, Math.floor(candidate.score * 0.03));
     const cap = Math.min(
-      mode === 'custom' ? rules.maxPerPost : mega ? 50_000 : rules.maxPerPost,
+      mode === 'custom' ? rules.maxPerPost : mega ? 5_000 : rules.maxPerPost,
       adaptiveTarget,
     );
-    if (
-      age > (mega ? Math.max(rules.duration, 3 * 86400) : rules.duration) ||
-      (state.earnedByPost[candidate.postId] ?? 0) >= cap
-    )
-      continue;
+    const duration = mega && mode !== 'custom' ? (candidate.duration ?? 1800) : rules.duration;
+    if (age >= duration || (state.earnedByPost[candidate.postId] ?? 0) >= cap) continue;
     const delta = Math.max(0, candidate.score - (state.observedScores[candidate.postId] ?? 0));
     state.observedScores[candidate.postId] = candidate.score;
     if (!candidate.score || mode === 'off') continue;
     const quality = Math.min(1.5, Math.sqrt(candidate.score / 12));
     const velocity = 0.55 + Math.min(2.5, delta / Math.max(1, elapsed / 3));
-    const ageFactor = Math.max(0.08, 1 - age / Math.max(1, rules.duration));
+    const ageFactor =
+      mega && mode !== 'custom'
+        ? megaPhase(age / Math.max(1, duration), candidate.seed ?? state.seed)
+        : Math.max(0.08, 1 - age / Math.max(1, duration));
     const audienceFactor = 1 / (1 + Math.log10(currentCount + 1) / 8);
     const chance = Math.min(
       mega ? 0.99 : 0.95,
@@ -115,7 +120,7 @@ export function advanceFollowerState(
   let event: FollowerEvent | undefined;
   const dayLimit =
     weighted.some((item) => item.mega) && mode !== 'custom'
-      ? Math.max(rules.maxPerDay, 50_000)
+      ? Math.max(rules.maxPerDay, 5_000)
       : rules.maxPerDay;
   if (mode !== 'off' && dailyGain < dayLimit && weighted.length && roll(state) < 1 - miss) {
     const sum = weighted.reduce((total, item) => total + item.chance, 0);
@@ -182,7 +187,7 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
           mode === 'custom'
             ? (account.followerSim.customRules ?? makeFollowerRules('normal'))
             : makeFollowerRules(mode);
-        const earliest = time - Math.max(rules.duration, 3 * 86400) * 1000;
+        const earliest = time - Math.max(rules.duration, 3600) * 1000;
         const posts =
           mode === 'off'
             ? []
@@ -194,7 +199,8 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
                     post.createdAt >= earliest &&
                     post.createdAt <= time &&
                     (post.createdAt >= time - rules.duration * 1000 ||
-                      post.sim?.actualMode === 'mega_viral') &&
+                      (post.sim?.actualMode === 'mega_viral' &&
+                        time - post.createdAt < post.sim.rules.views.duration * 1000)) &&
                     !post.archived &&
                     (!post.scheduledAt || post.scheduledAt <= time),
                 )
@@ -217,6 +223,8 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
           trend: post.sim?.trend ?? 'average',
           mode: post.sim?.actualMode,
           followerTarget: post.sim?.followerTarget,
+          duration: post.sim?.rules.views.duration,
+          seed: post.sim?.seed,
           score: engagementScore(post, {
             likes: countFor(likes, post.id),
             reposts: countFor(reposts, post.id),

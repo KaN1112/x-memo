@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import { makeRules, upgradeLegacySimulation } from './simulation-rules';
+import { makeRules, rebalanceMegaSimulation, upgradeLegacySimulation } from './simulation-rules';
 import { createFollowerState } from './follower-rules';
 import { parseMode } from './modes';
 import { zeroCounts } from './model';
@@ -205,6 +205,17 @@ export class XmemoDB extends Dexie {
                 account.followerSim.randomMode,
               ) as typeof account.followerSim.randomMode;
             }
+          });
+      });
+    this.version(9)
+      .stores({})
+      .upgrade(async (tx) => {
+        const time = Date.now();
+        await tx
+          .table<Post, string>('posts')
+          .toCollection()
+          .modify((post) => {
+            if (post.sim) rebalanceMegaSimulation(post.sim, time);
           });
       });
   }

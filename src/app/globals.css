@@ -377,6 +377,10 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
   max-width: 520px;
   margin-top: 8px;
   margin-left: -9px;
@@ -386,8 +390,11 @@ select:focus-visible {
   border: 0;
   background: none;
   color: var(--muted);
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   gap: 2px;
   min-width: 0;
   padding: 0;
@@ -399,6 +406,7 @@ select:focus-visible {
   padding: 7px;
   box-sizing: content-box;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 .action:hover {
   color: var(--accent);
@@ -418,7 +426,30 @@ select:focus-visible {
 .count {
   display: inline-block;
   min-width: 1px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
   animation: count-in 0.18s ease-out;
+}
+@media (max-width: 650px) {
+  .post-actions {
+    gap: 0;
+  }
+  .post-actions:not(.detail-actions) {
+    width: calc(100% + 50px);
+    margin-left: -50px;
+  }
+  .post-actions .action {
+    gap: 1px;
+    font-size: 0.75rem;
+  }
+  .post-actions .action svg {
+    width: 16px;
+    height: 16px;
+    padding: 3px;
+  }
 }
 @keyframes count-in {
   from {
@@ -1776,6 +1807,11 @@ select:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
+}
+.detail-stats > span,
+.detail-stat-link {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .detail-actions {
   max-width: none;

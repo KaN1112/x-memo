@@ -5,6 +5,7 @@ import { XmemoDB } from './db';
 import { makeRules } from './simulation-rules';
 import { zeroCounts } from './model';
 import { createFollowerState } from './follower-rules';
+import { createSimulation } from './simulation';
 
 it('upgrades version 4 records without resetting accounts, targets or increments', async () => {
   const name = `xmemo-migration-${crypto.randomUUID()}`;
@@ -73,16 +74,14 @@ it('maps legacy account mode names while preserving saved follower counts', asyn
   const followerSim = createFollowerState(1000);
   followerSim.increments = 27;
   followerSim.mode = 'average' as typeof followerSim.mode;
-  await legacy
-    .table('accounts')
-    .add({
-      id: 'legacy-account',
-      handle: 'legacy_mode',
-      name: 'Legacy',
-      createdAt: 1000,
-      simMode: 'viral',
-      followerSim,
-    });
+  await legacy.table('accounts').add({
+    id: 'legacy-account',
+    handle: 'legacy_mode',
+    name: 'Legacy',
+    createdAt: 1000,
+    simMode: 'viral',
+    followerSim,
+  });
   legacy.close();
   const upgraded = new XmemoDB(name);
   try {
@@ -91,6 +90,46 @@ it('maps legacy account mode names while preserving saved follower counts', asyn
     expect(account?.simMode).toBe('buzz');
     expect(account?.followerSim?.mode).toBe('normal');
     expect(account?.followerSim?.increments).toBe(27);
+  } finally {
+    await upgraded.delete();
+  }
+});
+
+it('rebalances saved Mega Viral posts without reducing earned or manual counts', async () => {
+  const name = `xmemo-migration-${crypto.randomUUID()}`;
+  const legacy = new Dexie(name);
+  legacy.version(8).stores({ posts: 'id, accountId, createdAt, sim.status' });
+  await legacy.open();
+  const time = Date.now() - 2 * 3600_000;
+  const sim = createSimulation('mega_viral', time);
+  delete sim.megaBalanceVersion;
+  sim.targets.views = 8_000_000;
+  sim.increments.views = 6_000_000;
+  sim.followerTarget = 20_000;
+  for (const rule of Object.values(sim.rules)) rule.duration = 3 * 86400;
+  await legacy.table('posts').add({
+    id: 'old-mega',
+    accountId: 'a',
+    body: 'Keep existing data',
+    createdAt: time,
+    updatedAt: time,
+    mediaIds: [],
+    base: { ...zeroCounts(), likes: 1000 },
+    sim,
+  });
+  legacy.close();
+  const upgraded = new XmemoDB(name);
+  try {
+    await upgraded.open();
+    const post = (await upgraded.posts.get('old-mega'))!;
+    expect(post.base.likes).toBe(1000);
+    expect(post.sim.increments.views).toBe(6_000_000);
+    expect(post.sim.targets.views).toBe(6_000_000);
+    expect(post.sim.rules.views.duration).toBeGreaterThanOrEqual(900);
+    expect(post.sim.rules.views.duration).toBeLessThanOrEqual(3600);
+    expect(post.sim.followerTarget).toBeLessThanOrEqual(5000);
+    expect(post.sim.status).toBe('completed');
+    expect(post.sim.megaBalanceVersion).toBe(2);
   } finally {
     await upgraded.delete();
   }

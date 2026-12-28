@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { z } from 'zod';
 import { db } from './db';
 import { defaultPrefs, id, metrics, type Account, type Post } from './model';
-import { makeRules, upgradeLegacySimulation } from './simulation-rules';
+import { makeRules, rebalanceMegaSimulation, upgradeLegacySimulation } from './simulation-rules';
 import { SIM_MODES, parseMode } from './modes';
 import { createFollowerState } from './follower-rules';
 const tableNames = [
@@ -66,7 +66,14 @@ const prefsSchema = z.object({
 });
 const uiSchema = z.object({ activeId: z.string(), prefs: prefsSchema });
 const manifestSchema = z.object({
-  schemaVersion: z.union([z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]),
+  schemaVersion: z.union([
+    z.literal(4),
+    z.literal(5),
+    z.literal(6),
+    z.literal(7),
+    z.literal(8),
+    z.literal(9),
+  ]),
   exportedAt: z.number(),
   scope: z.enum(['all', 'account']),
   accountId: z.string().optional(),
@@ -355,7 +362,7 @@ export async function exportBackup(accountId?: string) {
   zip.file(
     'manifest.json',
     JSON.stringify({
-      schemaVersion: 8,
+      schemaVersion: 9,
       exportedAt: Date.now(),
       scope: accountId ? 'account' : 'all',
       accountId,
@@ -455,6 +462,7 @@ export async function importBackup(file: File, mode: 'replace' | 'merge') {
     for (const post of data.posts as unknown as Post[])
       if (!post.sim.actualMode || !post.sim.configVersion)
         throw new Error('投稿のシミュレーション状態がありません。');
+  for (const post of data.posts as unknown as Post[]) rebalanceMegaSimulation(post.sim, Date.now());
   validateReferences(data);
   for (const media of data.media) {
     const entry = zip.file(`media/${media.id}`);

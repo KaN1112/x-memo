@@ -103,6 +103,36 @@ describe('local accounts and posts', () => {
     expect(restored?.sim.targets.views).toBe(target);
     expect((await db.accounts.get(account.id))?.simRules?.views.minInterval).toBe(60);
   });
+  it('imports an older Mega Viral backup with the shorter balance and saved gains', async () => {
+    const account = await createAccount({ name: 'Mega', handle: 'mega_backup' });
+    const post = await createPost(account.id, 'Old Mega', {
+      ...defaultPrefs,
+      simMode: 'mega_viral',
+    });
+    const zip = await JSZip.loadAsync(await exportBackup());
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
+    const data = JSON.parse(await zip.file('data.json')!.async('string'));
+    manifest.schemaVersion = 8;
+    const saved = data.posts.find((item: { id: string }) => item.id === post.id);
+    delete saved.sim.megaBalanceVersion;
+    saved.sim.startedAt = Date.now() - 2 * 3600_000;
+    saved.sim.targets.views = 8_000_000;
+    saved.sim.increments.views = 6_000_000;
+    saved.sim.followerTarget = 20_000;
+    saved.base.likes = 1234;
+    for (const rule of Object.values(saved.sim.rules) as { duration: number }[])
+      rule.duration = 3 * 86400;
+    zip.file('manifest.json', JSON.stringify(manifest));
+    zip.file('data.json', JSON.stringify(data));
+    const old = await zip.generateAsync({ type: 'blob' });
+    await importBackup(new File([old], 'old-mega.zip', { type: 'application/zip' }), 'replace');
+    const restored = (await db.posts.get(post.id))!;
+    expect(restored.base.likes).toBe(1234);
+    expect(restored.sim.increments.views).toBe(6_000_000);
+    expect(restored.sim.targets.views).toBe(6_000_000);
+    expect(restored.sim.followerTarget).toBeLessThanOrEqual(5_000);
+    expect(restored.sim.status).toBe('completed');
+  });
   it('imports an account backup with its polls and without foreign post links', async () => {
     const a = await createAccount({ name: 'A', handle: 'a' });
     const b = await createAccount({ name: 'B', handle: 'b' });

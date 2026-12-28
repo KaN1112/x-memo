@@ -167,7 +167,7 @@ describe('automatic follower simulation', () => {
       },
     ]);
     const zip = await JSZip.loadAsync(await exportBackup());
-    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(8);
+    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(9);
     await importBackup(
       new File([await exportBackup()], 'followers.zip', { type: 'application/zip' }),
       'replace',
@@ -182,5 +182,42 @@ describe('automatic follower simulation', () => {
     const importedPost = (await db.posts.where('accountId').equals(imported.id).first())!;
     expect(imported.followerSim?.earnedByPost[importedPost.id]).toBe(2);
     expect(await db.followerEvents.where('accountId').equals(imported.id).count()).toBe(2);
+  });
+  it('stops Mega Viral follower gains at the post deadline without erasing history', async () => {
+    const account = await createAccount({ name: 'Mega', handle: 'mega_followers' });
+    const state = createFollowerState(0);
+    state.seed = 1;
+    state.nextAt = 0;
+    state.updatedAt = 719_000;
+    const candidate = {
+      postId: 'mega-post',
+      score: 1_000_000,
+      createdAt: 0,
+      trend: 'viral' as const,
+      mode: 'mega_viral' as const,
+      followerTarget: 5_000,
+      duration: 1800,
+      seed: 1,
+    };
+    const gained = advanceFollowerState(
+      { ...account, followerSim: state },
+      [candidate],
+      0,
+      0,
+      720_000,
+      defaultPrefs,
+    )!;
+    expect(gained.event?.delta).toBeGreaterThanOrEqual(1);
+    expect(gained.event?.delta).toBeLessThanOrEqual(5);
+    const expired = advanceFollowerState(
+      gained.account,
+      [candidate],
+      0,
+      0,
+      1_800_001,
+      defaultPrefs,
+    )!;
+    expect(expired.event).toBeUndefined();
+    expect(expired.account.followerSim?.increments).toBe(gained.account.followerSim?.increments);
   });
 });

@@ -642,6 +642,7 @@ export function PostCard({
         ['archive', 'アーカイブ'],
         ['reminder', 'リマインダー'],
         ['copy', 'リンクをコピー'],
+        ['share', '共有'],
         ['delete', '投稿を削除'],
       ]
     : [
@@ -650,6 +651,7 @@ export function PostCard({
         ['bookmarkFolder', 'フォルダに保存'],
         ['reminder', 'リマインダー'],
         ['copy', 'リンクをコピー'],
+        ['share', '共有'],
       ];
   return (
     <>

@@ -50,6 +50,56 @@ test('mobile composer keeps entered text readable and submit label on one line',
   }
 });
 
+test('large engagement counts stay on one row across themes and viewport widths', async ({
+  page,
+}) => {
+  await createFirst(page);
+  await page.getByLabel('投稿内容').fill('Large local counts');
+  await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
+  const article = page.getByRole('article').filter({ hasText: 'Large local counts' });
+  await article.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: 'エンゲージメントを編集' }).click();
+  const editor = page.getByRole('dialog');
+  await editor.getByLabel('返信').fill('14500');
+  await editor.getByLabel('リポスト').fill('103000');
+  await editor.getByLabel('いいね').fill('12042000');
+  await editor.getByLabel('表示回数').fill('150000000');
+  await editor.getByRole('button', { name: '保存' }).click();
+  for (const theme of ['light', 'dim', 'black']) {
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await page.getByRole('button', { name: '設定', exact: true }).click();
+    await page.getByRole('button', { name: 'アクセシビリティ、表示、言語' }).click();
+    await page
+      .locator('.setting-row')
+      .filter({ hasText: 'テーマ' })
+      .locator('select')
+      .selectOption(theme);
+    await page.getByRole('button', { name: 'ホーム', exact: true }).click();
+    for (const width of [320, 375, 390, 393, 430, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 844 });
+      const bounds = await article.locator('.post-actions').evaluate((bar) => {
+        const counts = [...bar.querySelectorAll<HTMLElement>('.count')];
+        const rect = bar.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          barHeight: rect.height,
+          documentWidth: document.documentElement.scrollWidth,
+          labels: counts.map((count) => count.textContent),
+          countHeights: counts.map((count) => count.getBoundingClientRect().height),
+        };
+      });
+      expect(bounds.labels).toEqual(['1.4万', '10.3万', '1,204万', '1.5億']);
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(width);
+      expect(bounds.documentWidth).toBeLessThanOrEqual(width);
+      expect(Math.max(...bounds.countHeights)).toBeLessThan(bounds.barHeight);
+      if (theme === 'black' && width === 320)
+        await page.screenshot({ path: 'test-results/engagement-black-320.png' });
+    }
+  }
+});
+
 test('drawer, settings, profile editor and responsive themes', async ({ page }) => {
   await createFirst(page);
   await page.getByRole('button', { name: '設定', exact: true }).click();

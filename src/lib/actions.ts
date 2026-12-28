@@ -446,10 +446,22 @@ export async function deleteAccount(accountId: string) {
   );
 }
 export function formatCount(value: number, language: 'ja' | 'en') {
-  if (language === 'ja' && value >= 10000) return `${+(value / 10000).toFixed(1)}万`;
-  if (value >= 1000000) return `${+(value / 1000000).toFixed(1)}M`;
-  if (value >= 1000) return `${+(value / 1000).toFixed(1)}K`;
-  return String(value);
+  const compact = (divisor: number, decimals: number, unit: string) => {
+    const factor = 10 ** decimals;
+    const amount = Math.floor((value / divisor) * factor) / factor;
+    return `${new Intl.NumberFormat(language === 'ja' ? 'ja-JP' : 'en-US', {
+      maximumFractionDigits: decimals,
+    }).format(amount)}${unit}`;
+  };
+  if (language === 'ja') {
+    if (value >= 100_000_000) return compact(100_000_000, value < 1_000_000_000 ? 1 : 0, '億');
+    if (value >= 10_000) return compact(10_000, value < 1_000_000 ? 1 : 0, '万');
+  } else {
+    if (value >= 1_000_000_000) return compact(1_000_000_000, 1, 'B');
+    if (value >= 1_000_000) return compact(1_000_000, 1, 'M');
+    if (value >= 1_000) return compact(1_000, 1, 'K');
+  }
+  return formatExactCount(value, language);
 }
 export function formatExactCount(value: number, language: 'ja' | 'en') {
   return new Intl.NumberFormat(language === 'ja' ? 'ja-JP' : 'en-US').format(value);

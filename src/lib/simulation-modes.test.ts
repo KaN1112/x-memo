@@ -9,7 +9,7 @@ import {
   reconfigureSimulation,
   runSimulationTick,
 } from './simulation';
-import { makeRules } from './simulation-rules';
+import { makeRules, megaPhase, megaRanges } from './simulation-rules';
 import { modeLabel, pickRandomMode } from './modes';
 
 beforeEach(async () => {
@@ -67,7 +67,7 @@ describe('independent engagement modes', () => {
     original.increments.views = 200;
     const changed = reconfigureSimulation(original, 'mega_viral', 5000);
     expect(changed.increments.views).toBe(200);
-    expect(changed.targets.views).toBeGreaterThanOrEqual(1_000_000);
+    expect(changed.targets.views).toBeGreaterThanOrEqual(300_000);
     expect(changed.actualMode).toBe('mega_viral');
     expect(changed.source).toBe('post');
     expect(changed.configVersion).toBe(2);
@@ -95,7 +95,7 @@ describe('independent engagement modes', () => {
     expect(random.mode).toBe('random');
     expect(random.actualMode).toBe('mega_viral');
     expect(modeLabel(random.actualMode!, 'en')).toBe('Mega Viral');
-    expect(random.targets.views).toBeGreaterThanOrEqual(1_000_000);
+    expect(random.targets.views).toBeGreaterThanOrEqual(300_000);
     const post = {
       id: 'p',
       accountId: 'a',
@@ -139,7 +139,7 @@ describe('independent engagement modes', () => {
     const mega = reconfigureSimulation(completed, 'mega_viral', 10_000);
     expect(mega.status).toBe('running');
     expect(mega.increments.likes).toBe(20);
-    expect(mega.targets.likes).toBeGreaterThanOrEqual(30_000);
+    expect(mega.targets.likes).toBeGreaterThanOrEqual(5_000);
     expect(mega.speeds.views).toBeGreaterThan(0);
     const custom = makeRules('custom');
     custom.likes.minTarget = custom.likes.maxTarget = 50;
@@ -148,5 +148,69 @@ describe('independent engagement modes', () => {
     expect(changed.targets.likes).toBe(50);
     expect(changed.increments.likes).toBe(20);
     expect(changed.nextAt.likes).toBeGreaterThan(20_000);
+  });
+  it('finishes Mega Viral within 15–60 minutes without forcing targets', () => {
+    const start = 1000;
+    const sim = createSimulation('mega_viral', start);
+    const duration = sim.rules.views.duration;
+    expect(duration).toBeGreaterThanOrEqual(900);
+    expect(duration).toBeLessThanOrEqual(3600);
+    for (const metric of metrics) {
+      expect(sim.rules[metric].duration).toBe(duration);
+      expect(sim.targets[metric]).toBeGreaterThanOrEqual(megaRanges[metric][0]);
+      expect(sim.targets[metric]).toBeLessThanOrEqual(megaRanges[metric][1]);
+    }
+    expect(sim.followerTarget).toBeGreaterThanOrEqual(100);
+    expect(sim.followerTarget).toBeLessThanOrEqual(5000);
+    expect(megaPhase(0.4, sim.seed)).toBeGreaterThan(megaPhase(0.05, sim.seed));
+    expect(megaPhase(0.9, sim.seed)).toBeLessThan(megaPhase(0.4, sim.seed) / 10);
+    const post = {
+      id: 'mega',
+      accountId: 'a',
+      body: '',
+      createdAt: start,
+      updatedAt: start,
+      mediaIds: [],
+      base: { ...sim.increments },
+      sim,
+    };
+    const peak = advanceSimulation(post, start + duration * 400, 'immediate')!;
+    expect(peak.sim.increments.views).toBeGreaterThan(100);
+    const finished = advanceSimulation(peak, start + duration * 1000, 'immediate')!;
+    expect(finished.sim.status).toBe('completed');
+    for (const metric of metrics)
+      expect(finished.sim.increments[metric]).toBeLessThanOrEqual(finished.sim.targets[metric]);
+    expect(advanceSimulation(finished, start + 86_400_000, 'immediate')).toBeNull();
+  });
+  it('keeps concurrent Mega Viral posts independent and leaves unmet goals unmet', () => {
+    const posts = Array.from({ length: 10 }, (_, index) => {
+      const startedAt = 1000 + index * 1000;
+      const sim = createSimulation('mega_viral', startedAt);
+      sim.targets.views = 5_000_000;
+      sim.speeds.views = 100;
+      return {
+        id: `mega-${index}`,
+        accountId: index % 2 ? 'a' : 'b',
+        body: '',
+        createdAt: startedAt,
+        updatedAt: startedAt,
+        mediaIds: [],
+        base: { ...sim.increments },
+        sim,
+      };
+    });
+    for (const post of posts) {
+      const afterMinute = advanceSimulation(post, post.createdAt + 60_000, 'immediate')!;
+      expect(afterMinute.sim.increments.views).toBeGreaterThan(0);
+      expect(afterMinute.sim.status).toBe('running');
+      const finished = advanceSimulation(
+        afterMinute,
+        post.createdAt + post.sim.rules.views.duration * 1000,
+        'immediate',
+      )!;
+      expect(finished.sim.status).toBe('completed');
+      expect(finished.sim.increments.views).toBeLessThan(5_000_000);
+      expect(post.sim.increments.views).toBe(0);
+    }
   });
 });
