@@ -50,9 +50,7 @@ test('mobile composer keeps entered text readable and submit label on one line',
   }
 });
 
-test('large engagement counts stay on one row across themes and viewport widths', async ({
-  page,
-}) => {
+test('exact timeline counts align with the text and stay on one row', async ({ page }) => {
   await createFirst(page);
   await page.getByLabel('投稿内容').fill('Large local counts');
   await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
@@ -86,10 +84,14 @@ test('large engagement counts stay on one row across themes and viewport widths'
           barHeight: rect.height,
           documentWidth: document.documentElement.scrollWidth,
           labels: counts.map((count) => count.textContent),
+          textLeft: bar.closest('.post-body')!.querySelector('.post-text')!.getBoundingClientRect()
+            .left,
           countHeights: counts.map((count) => count.getBoundingClientRect().height),
         };
       });
-      expect(bounds.labels).toEqual(['1.4万', '10.3万', '1,204万', '1.5億']);
+      expect(bounds.labels).toEqual(['14,500', '103,000', '12,042,000']);
+      expect(bounds.left).toBe(bounds.textLeft);
+      await expect(article.getByRole('button', { name: '表示回数' })).toHaveCount(0);
       expect(bounds.left).toBeGreaterThanOrEqual(0);
       expect(bounds.right).toBeLessThanOrEqual(width);
       expect(bounds.documentWidth).toBeLessThanOrEqual(width);
@@ -98,6 +100,8 @@ test('large engagement counts stay on one row across themes and viewport widths'
         await page.screenshot({ path: 'test-results/engagement-black-320.png' });
     }
   }
+  await article.locator('.post-text').click();
+  await expect(page.locator('.post-detail .detail-date')).toContainText('150,000,000');
 });
 
 test('drawer, settings, profile editor and responsive themes', async ({ page }) => {

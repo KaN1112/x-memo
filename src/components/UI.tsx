@@ -9,7 +9,6 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Bookmark as BookmarkIcon,
-  ChartNoAxesColumn,
   Ellipsis,
   Heart,
   MessageCircle,
@@ -813,16 +812,6 @@ export function PostCard({
               <Heart fill={liked ? 'currentColor' : 'none'} />
               <span className="count" key={counts.likes}>
                 {counts.likes ? formatCount(counts.likes, prefs.language) : ''}
-              </span>
-            </button>
-            <button
-              className="action"
-              aria-label={t('表示回数')}
-              onClick={() => onAction('details', post)}
-            >
-              <ChartNoAxesColumn />
-              <span className="count" key={counts.views}>
-                {counts.views ? formatCount(counts.views, prefs.language) : ''}
               </span>
             </button>
             <button

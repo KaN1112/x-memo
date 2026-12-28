@@ -383,7 +383,7 @@ select:focus-visible {
   min-width: 0;
   max-width: 520px;
   margin-top: 8px;
-  margin-left: -9px;
+  margin-left: 0;
   color: var(--muted);
 }
 .action {
@@ -436,10 +436,6 @@ select:focus-visible {
 @media (max-width: 650px) {
   .post-actions {
     gap: 0;
-  }
-  .post-actions:not(.detail-actions) {
-    width: calc(100% + 50px);
-    margin-left: -50px;
   }
   .post-actions .action {
     gap: 1px;
