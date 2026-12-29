@@ -12,6 +12,19 @@ import type { Modal } from './App';
 import { SimRulesEditor } from './SimRulesEditor';
 import { SIM_MODES } from '@/lib/modes';
 import { FollowerAnalytics, FollowerSettings } from './FollowerSettings';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { displayedFollowerCount } from '@/lib/follower-rules';
+import { estimateAudienceViews, validateAudienceTuning } from '@/lib/audience-simulation';
+import { defaultAudienceTuning, type AudienceTuning, type EngagementStrategy } from '@/lib/model';
+const tuningRows = [
+  { key: 'reach', label: '表示回数 / フォロワー', scale: 1 },
+  { key: 'likes', label: 'いいね率', scale: 100 },
+  { key: 'reposts', label: 'リポスト率', scale: 100 },
+  { key: 'replies', label: '返信率', scale: 100 },
+  { key: 'quotes', label: '引用率', scale: 100 },
+  { key: 'bookmarks', label: 'ブックマーク率', scale: 100 },
+  { key: 'followers', label: 'フォロワー獲得率', scale: 100 },
+] as const;
 const sections = [
   'アカウント',
   'プロフィール',
@@ -45,6 +58,15 @@ export function SettingsPage({
 }) {
   const t = useT();
   const { prefs, setPrefs, setActiveId } = useUI();
+  const localFollowers =
+    useLiveQuery(() => db.follows.where('followingId').equals(active.id).count(), [active.id]) ?? 0;
+  const followerCount = displayedFollowerCount(active, localFollowers);
+  const currentStrategy = active.simStrategy ?? prefs.simStrategy ?? 'preset';
+  const estimatedViews = estimateAudienceViews(
+    followerCount,
+    active.reactionRate ?? 1,
+    prefs.audienceTuning ?? defaultAudienceTuning,
+  );
   const [section, setSection] = useState(sections[0]),
     [detailOpen, setDetailOpen] = useState(false),
     [storage, setStorage] = useState<{ usage?: number; quota?: number }>({}),
@@ -52,7 +74,13 @@ export function SettingsPage({
     [trendName, setTrendName] = useState(''),
     [trendCount, setTrendCount] = useState(0),
     [globalRules, setGlobalRules] = useState(prefs.customRules ?? makeRules('normal')),
-    [accountRules, setAccountRules] = useState(active.simRules ?? makeRules('normal'));
+    [accountRules, setAccountRules] = useState(active.simRules ?? makeRules('normal')),
+    [audienceRules, setAudienceRules] = useState<AudienceTuning>(
+      prefs.audienceTuning ?? defaultAudienceTuning,
+    );
+  useEffect(() => {
+    setAudienceRules(prefs.audienceTuning ?? defaultAudienceTuning);
+  }, [prefs.audienceTuning]);
   useEffect(() => {
     setAccountRules(active.simRules ?? makeRules('normal'));
   }, [active.id, active.simRules]);
@@ -314,39 +342,268 @@ export function SettingsPage({
               )}
             </p>
             {row(
-              '新規投稿の初期モード',
-              '投稿作成時に目標値と反応傾向を決定します。',
+              'エンゲージメント方式',
+              '新しい投稿に適用します。既存投稿は変更されません。',
               <select
-                value={prefs.simMode}
-                onChange={(e) => setPrefs({ simMode: e.target.value as SimMode })}
+                value={prefs.simStrategy ?? 'preset'}
+                onChange={(e) => setPrefs({ simStrategy: e.target.value as EngagementStrategy })}
               >
-                {SIM_MODES.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m[prefs.language]}
-                  </option>
-                ))}
+                <option value="preset">{t('プリセット方式')}</option>
+                <option value="followers">{t('フォロワー連動方式')}</option>
+                <option value="hybrid">{t('ハイブリッド方式')}</option>
               </select>,
             )}
             {row(
-              'このアカウントのモード',
-              '新しい投稿に適用します。',
+              'このアカウントの方式',
+              '共通設定を継承するか、独自の方式を選択します。',
               <select
-                value={active.simMode ?? 'inherit'}
+                value={active.simStrategy ?? 'inherit'}
                 onChange={(e) =>
                   db.accounts.update(active.id, {
-                    simMode: e.target.value === 'inherit' ? undefined : (e.target.value as SimMode),
+                    simStrategy:
+                      e.target.value === 'inherit'
+                        ? undefined
+                        : (e.target.value as EngagementStrategy),
                   })
                 }
               >
                 <option value="inherit">{t('共通設定を継承')}</option>
-                {SIM_MODES.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m[prefs.language]}
-                  </option>
-                ))}
+                <option value="preset">{t('プリセット方式')}</option>
+                <option value="followers">{t('フォロワー連動方式')}</option>
+                <option value="hybrid">{t('ハイブリッド方式')}</option>
               </select>,
             )}
-            {prefs.simMode === 'custom' && (
+            {currentStrategy !== 'preset' && (
+              <>
+                {row(
+                  '現在のフォロワー数',
+                  '新規投稿の目標値を作る際の基準です。',
+                  <strong>
+                    {followerCount.toLocaleString(prefs.language === 'ja' ? 'ja-JP' : 'en-US')}
+                  </strong>,
+                )}
+                {row(
+                  '推定表示回数',
+                  '通常の人気度での目安。投稿ごとの抽選で変わります。',
+                  <strong>
+                    {estimatedViews[0].toLocaleString()}〜{estimatedViews[1].toLocaleString()}
+                  </strong>,
+                )}
+                {row(
+                  'アカウントの反応率',
+                  '同じフォロワー数でも反応の強さを調整します。',
+                  <select
+                    value={
+                      [0.5, 1, 1.5, 2].includes(active.reactionRate ?? 1)
+                        ? String(active.reactionRate ?? 1)
+                        : 'custom'
+                    }
+                    onChange={(e) =>
+                      db.accounts.update(active.id, {
+                        reactionRate: e.target.value === 'custom' ? 1.25 : Number(e.target.value),
+                      })
+                    }
+                  >
+                    <option value="0.5">{t('低い')} (0.5×)</option>
+                    <option value="1">{t('標準')} (1×)</option>
+                    <option value="1.5">{t('高い')} (1.5×)</option>
+                    <option value="2">{t('非常に高い')} (2×)</option>
+                    <option value="custom">{t('カスタム')}</option>
+                  </select>,
+                )}
+                {![0.5, 1, 1.5, 2].includes(active.reactionRate ?? 1) &&
+                  row(
+                    'カスタム反応率',
+                    '0.1〜5倍',
+                    <input
+                      type="number"
+                      min="0.1"
+                      max="5"
+                      step="0.05"
+                      defaultValue={active.reactionRate}
+                      onBlur={(e) => {
+                        const value = Number(e.target.value);
+                        if (Number.isFinite(value) && value >= 0.1 && value <= 5)
+                          void db.accounts.update(active.id, { reactionRate: value });
+                        else alert('反応率は0.1〜5倍で指定してください。');
+                      }}
+                    />,
+                  )}
+                {row(
+                  '偶発的なバズ',
+                  'バズ・大バズ人気度の抽選を許可します。',
+                  <select
+                    value={
+                      active.allowSerendipity === undefined
+                        ? 'inherit'
+                        : String(active.allowSerendipity)
+                    }
+                    onChange={(e) =>
+                      db.accounts.update(active.id, {
+                        allowSerendipity:
+                          e.target.value === 'inherit' ? undefined : e.target.value === 'true',
+                      })
+                    }
+                  >
+                    <option value="inherit">{t('共通設定を継承')}</option>
+                    <option value="true">ON</option>
+                    <option value="false">OFF</option>
+                  </select>,
+                )}
+                {row(
+                  '共通の偶発的なバズ',
+                  '新しい投稿に適用します。',
+                  <input
+                    type="checkbox"
+                    checked={prefs.allowSerendipity ?? true}
+                    onChange={(e) => setPrefs({ allowSerendipity: e.target.checked })}
+                  />,
+                )}
+                {row(
+                  '自動フォロワー増加',
+                  '既存のフォロワーシミュレーション設定に従います。',
+                  <strong>{active.followerSim?.status === 'running' ? 'ON' : 'OFF'}</strong>,
+                )}
+                <details style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
+                  <summary>{t('詳細な反応率')}</summary>
+                  <p className="help">
+                    {t('新規投稿に適用します。値は最小〜最大の範囲で抽選します。')}
+                  </p>
+                  <p className="help">
+                    {t(
+                      'いいねと獲得フォロワーは表示回数を基準に、その他の反応はいいね数を基準に計算します。',
+                    )}
+                  </p>
+                  {tuningRows.map(({ key, label, scale }) => {
+                    const minKey = `${key}Min` as keyof AudienceTuning;
+                    const maxKey = `${key}Max` as keyof AudienceTuning;
+                    return (
+                      <div className="setting-row" key={key}>
+                        <strong>{t(label)}</strong>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          {([minKey, maxKey] as const).map((field, index) => (
+                            <label key={field} style={{ minWidth: 0 }}>
+                              <span className="help">{t(index === 0 ? '最小' : '最大')}</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max={key === 'reach' ? 10 : key === 'followers' ? 10 : 100}
+                                step="0.01"
+                                value={Number((audienceRules[field] * scale).toFixed(4))}
+                                onChange={(e) =>
+                                  setAudienceRules((old) => ({
+                                    ...old,
+                                    [field]: Number(e.target.value) / scale,
+                                  }))
+                                }
+                                style={{ width: 84, maxWidth: '100%' }}
+                              />
+                            </label>
+                          ))}
+                          <span className="help">{scale === 1 ? '×' : '%'}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <button
+                    className="primary"
+                    style={{ marginTop: 12 }}
+                    onClick={() => {
+                      const error = validateAudienceTuning(audienceRules);
+                      if (error) {
+                        alert(error);
+                        return;
+                      }
+                      setPrefs({ audienceTuning: audienceRules });
+                      alert('保存しました');
+                    }}
+                  >
+                    {t('詳細設定を保存')}
+                  </button>
+                </details>
+              </>
+            )}
+            {currentStrategy !== 'followers' &&
+              row(
+                '新規投稿の初期モード',
+                '投稿作成時に目標値と反応傾向を決定します。',
+                <select
+                  value={prefs.simMode}
+                  onChange={(e) => setPrefs({ simMode: e.target.value as SimMode })}
+                >
+                  {SIM_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m[prefs.language]}
+                    </option>
+                  ))}
+                </select>,
+              )}
+            {currentStrategy !== 'followers' ? (
+              row(
+                'このアカウントのモード',
+                '新しい投稿に適用します。',
+                <select
+                  value={active.simMode ?? 'inherit'}
+                  onChange={(e) =>
+                    db.accounts.update(active.id, {
+                      simMode:
+                        e.target.value === 'inherit' ? undefined : (e.target.value as SimMode),
+                    })
+                  }
+                >
+                  <option value="inherit">{t('共通設定を継承')}</option>
+                  {SIM_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m[prefs.language]}
+                    </option>
+                  ))}
+                </select>,
+              )
+            ) : (
+              <>
+                {row(
+                  '共通の自動増加',
+                  'OFFを選ぶと新しい投稿の自動反応を停止します。',
+                  <select
+                    value={prefs.simMode === 'off' ? 'off' : 'on'}
+                    onChange={(e) =>
+                      setPrefs({ simMode: e.target.value === 'off' ? 'off' : 'normal' })
+                    }
+                  >
+                    <option value="on">ON</option>
+                    <option value="off">OFF</option>
+                  </select>,
+                )}
+                {row(
+                  'このアカウントの自動増加',
+                  '共通設定を継承するか、OFFを指定します。',
+                  <select
+                    value={
+                      active.simMode === undefined
+                        ? 'inherit'
+                        : active.simMode === 'off'
+                          ? 'off'
+                          : 'on'
+                    }
+                    onChange={(e) =>
+                      db.accounts.update(active.id, {
+                        simMode:
+                          e.target.value === 'inherit'
+                            ? undefined
+                            : e.target.value === 'off'
+                              ? 'off'
+                              : 'normal',
+                      })
+                    }
+                  >
+                    <option value="inherit">{t('共通設定を継承')}</option>
+                    <option value="on">ON</option>
+                    <option value="off">OFF</option>
+                  </select>,
+                )}
+              </>
+            )}
+            {currentStrategy !== 'followers' && prefs.simMode === 'custom' && (
               <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
                 <strong>{t('共通カスタム設定')}</strong>
                 <p className="help">{t('アカウント固有の設定がない新規投稿に使います。')}</p>
@@ -368,7 +625,7 @@ export function SettingsPage({
                 </button>
               </div>
             )}
-            {active.simMode === 'custom' && (
+            {currentStrategy !== 'followers' && active.simMode === 'custom' && (
               <div style={{ padding: 16, borderBottom: '1px solid var(--border)' }}>
                 <strong>{t('このアカウントのカスタム設定')}</strong>
                 <SimRulesEditor

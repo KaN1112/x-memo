@@ -22,6 +22,8 @@ export interface FollowerCandidate {
   followerTarget?: number;
   duration?: number;
   seed?: number;
+  strategy?: Post['sim']['strategy'];
+  popularity?: Post['sim']['popularity'];
 }
 
 function roll(state: FollowerState): number {
@@ -78,17 +80,26 @@ export function advanceFollowerState(
   const currentCount = displayedFollowerCount({ ...account, followerSim: state }, localFollows);
   for (const candidate of candidates) {
     const age = Math.max(0, time - candidate.createdAt) / 1000;
-    const mega = candidate.mode === 'mega_viral';
-    const adaptiveTarget = mega
-      ? mode === 'custom'
-        ? rules.maxPerPost
-        : (candidate.followerTarget ?? 5_000)
-      : Math.max(candidate.followerTarget ?? 0, Math.floor(candidate.score * 0.03));
+    const audience = candidate.strategy && candidate.strategy !== 'preset';
+    const mega = audience
+      ? candidate.popularity === 'mega' || candidate.mode === 'mega_viral'
+      : candidate.mode === 'mega_viral';
+    const adaptiveTarget = audience
+      ? (candidate.followerTarget ?? 0)
+      : mega
+        ? mode === 'custom'
+          ? rules.maxPerPost
+          : (candidate.followerTarget ?? 5_000)
+        : Math.max(candidate.followerTarget ?? 0, Math.floor(candidate.score * 0.03));
     const cap = Math.min(
       mode === 'custom' ? rules.maxPerPost : mega ? 5_000 : rules.maxPerPost,
       adaptiveTarget,
     );
-    const duration = mega && mode !== 'custom' ? (candidate.duration ?? 1800) : rules.duration;
+    const duration = audience
+      ? (candidate.duration ?? rules.duration)
+      : mega && mode !== 'custom'
+        ? (candidate.duration ?? 1800)
+        : rules.duration;
     if (age >= duration || (state.earnedByPost[candidate.postId] ?? 0) >= cap) continue;
     const delta = Math.max(0, candidate.score - (state.observedScores[candidate.postId] ?? 0));
     state.observedScores[candidate.postId] = candidate.score;
@@ -193,16 +204,24 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
             : await db.posts
                 .where('accountId')
                 .equals(account.id)
-                .filter(
-                  (post) =>
-                    post.createdAt >= earliest &&
+                .filter((post) => {
+                  const audienceActive =
+                    Boolean(post.sim?.strategy) &&
+                    post.sim.strategy !== 'preset' &&
+                    ['running', 'waiting'].includes(post.sim.status) &&
+                    (post.sim.elapsedMs ?? time - post.createdAt) <
+                      post.sim.rules.views.duration * 1000;
+                  return (
+                    (post.createdAt >= earliest || audienceActive) &&
                     post.createdAt <= time &&
                     (post.createdAt >= time - rules.duration * 1000 ||
+                      audienceActive ||
                       (post.sim?.actualMode === 'mega_viral' &&
                         time - post.createdAt < post.sim.rules.views.duration * 1000)) &&
                     !post.archived &&
-                    (!post.scheduledAt || post.scheduledAt <= time),
-                )
+                    (!post.scheduledAt || post.scheduledAt <= time)
+                  );
+                })
                 .toArray();
         const ids = posts.map((post) => post.id);
         const [likes, reposts, replies, quotes, follows] = await Promise.all([
@@ -218,12 +237,17 @@ export async function runFollowerTick(prefs: AppPrefs, time = Date.now()) {
         ) => rows.filter((row) => (row.postId ?? row.replyToId ?? row.quoteId) === postId).length;
         const candidates = posts.map((post) => ({
           postId: post.id,
-          createdAt: post.createdAt,
+          createdAt:
+            post.sim?.strategy && post.sim.strategy !== 'preset'
+              ? time - (post.sim.elapsedMs ?? time - post.createdAt)
+              : post.createdAt,
           trend: post.sim?.trend ?? 'average',
           mode: post.sim?.actualMode,
           followerTarget: post.sim?.followerTarget,
           duration: post.sim?.rules.views.duration,
           seed: post.sim?.seed,
+          strategy: post.sim?.strategy,
+          popularity: post.sim?.popularity,
           score: engagementScore(post, {
             likes: countFor(likes, post.id),
             reposts: countFor(reposts, post.id),

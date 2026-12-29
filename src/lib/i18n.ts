@@ -2,6 +2,61 @@
 import { useUI } from './store';
 
 const english: Record<string, string> = {
+  エンゲージメント方式: 'Engagement method',
+  プリセット方式: 'Preset',
+  フォロワー連動方式: 'Follower based',
+  ハイブリッド方式: 'Hybrid',
+  このアカウントの方式: 'Method for this account',
+  適用中の方式: 'Applied method',
+  基準となるフォロワー数: 'Followers at setup',
+  投稿の人気度: 'Post popularity',
+  反応が少ない: 'Low response',
+  人気: 'Popular',
+  アカウントの反応率: 'Account engagement rate',
+  カスタム反応率: 'Custom engagement rate',
+  詳細な反応率: 'Detailed engagement rates',
+  詳細設定を保存: 'Save detailed settings',
+  '新規投稿に適用します。値は最小〜最大の範囲で抽選します。':
+    'Applies to new posts. Each value is drawn within the selected range.',
+  'いいねと獲得フォロワーは表示回数を基準に、その他の反応はいいね数を基準に計算します。':
+    'Likes and gained followers are based on views; other reactions are based on likes.',
+  '表示回数 / フォロワー': 'Views per follower',
+  いいね率: 'Like rate',
+  リポスト率: 'Repost rate',
+  返信率: 'Reply rate',
+  引用率: 'Quote rate',
+  ブックマーク率: 'Bookmark rate',
+  フォロワー獲得率: 'Follower acquisition rate',
+  最小: 'Min',
+  最大: 'Max',
+  推定表示回数: 'Estimated views',
+  偶発的なバズ: 'Chance of a viral post',
+  共通の偶発的なバズ: 'Default chance of a viral post',
+  自動フォロワー増加: 'Automatic follower growth',
+  低い: 'Low',
+  標準: 'Standard',
+  高い: 'High',
+  非常に高い: 'Very high',
+  現在のフォロワー数で再計算: 'Recalculate from current followers',
+  '新しい投稿に適用します。既存投稿は変更されません。':
+    'Applies to new posts. Existing posts are unchanged.',
+  '共通設定を継承するか、独自の方式を選択します。':
+    'Inherit the app setting or choose a method for this account.',
+  '新規投稿の目標値を作る際の基準です。': 'Used to set targets for new posts.',
+  '通常の人気度での目安。投稿ごとの抽選で変わります。':
+    'Typical range; each post draws a popularity level.',
+  '同じフォロワー数でも反応の強さを調整します。':
+    'Adjusts engagement for accounts with the same follower count.',
+  '反応率は0.1〜5倍で指定してください。': 'Set the engagement rate between 0.1 and 5.',
+  'バズ・大バズ人気度の抽選を許可します。': 'Allow viral and mega viral popularity draws.',
+  '既存のフォロワーシミュレーション設定に従います。':
+    'Uses the existing follower simulation settings.',
+  'OFFを選ぶと新しい投稿の自動反応を停止します。':
+    'OFF disables automatic engagement for new posts.',
+  共通の自動増加: 'App default automatic engagement',
+  このアカウントの自動増加: 'Automatic engagement for this account',
+  '共通設定を継承するか、OFFを指定します。':
+    'Inherit the app setting or turn automatic engagement off.',
   編集方法: 'Edit mode',
   表示数を上書き: 'Set displayed totals',
   手動基準値を編集: 'Edit manual base counts',

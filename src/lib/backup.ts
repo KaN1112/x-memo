@@ -5,6 +5,7 @@ import { defaultPrefs, id, metrics, type Account, type AppPrefs, type Post } fro
 import { makeRules, rebalanceMegaSimulation, upgradeLegacySimulation } from './simulation-rules';
 import { SIM_MODES, parseMode } from './modes';
 import { createFollowerState } from './follower-rules';
+import { validateAudienceTuning } from './audience-simulation';
 const tableNames = [
   'accounts',
   'posts',
@@ -48,6 +49,24 @@ const rulesSchema = z.object({
   bookmarks: ruleSchema,
   views: ruleSchema,
 });
+const audienceTuningSchema = z
+  .object({
+    reachMin: z.number(),
+    reachMax: z.number(),
+    likesMin: z.number(),
+    likesMax: z.number(),
+    repostsMin: z.number(),
+    repostsMax: z.number(),
+    repliesMin: z.number(),
+    repliesMax: z.number(),
+    quotesMin: z.number(),
+    quotesMax: z.number(),
+    bookmarksMin: z.number(),
+    bookmarksMax: z.number(),
+    followersMin: z.number(),
+    followersMax: z.number(),
+  })
+  .refine((tuning) => validateAudienceTuning(tuning) === null);
 const prefsSchema = z.object({
   theme: z.enum(['light', 'dim', 'black']),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
@@ -62,6 +81,9 @@ const prefsSchema = z.object({
       ...(typeof SIM_MODES)[number]['id'][],
     ],
   ),
+  simStrategy: z.enum(['preset', 'followers', 'hybrid']).optional(),
+  allowSerendipity: z.boolean().optional(),
+  audienceTuning: audienceTuningSchema.optional(),
   customRules: rulesSchema.optional(),
 });
 const uiSchema = z.object({ activeId: z.string(), prefs: prefsSchema });
@@ -131,6 +153,9 @@ const accountSchema = z
     avatarRadius: z.number().min(0).max(100),
     simMode: prefsSchema.shape.simMode.optional(),
     simRules: rulesSchema.optional(),
+    simStrategy: prefsSchema.shape.simStrategy,
+    reactionRate: z.number().min(0.1).max(5).optional(),
+    allowSerendipity: z.boolean().optional(),
     followerSim: followerStateSchema.optional(),
   })
   .passthrough();
@@ -162,6 +187,14 @@ const postSchema = z
     sim: z
       .object({
         enabled: z.boolean(),
+        strategy: z.enum(['preset', 'followers', 'hybrid']).optional(),
+        followerSnapshot: z.number().int().nonnegative().optional(),
+        reactionRate: z.number().min(0.1).max(5).optional(),
+        popularity: z.enum(['quiet', 'normal', 'popular', 'buzz', 'mega']).optional(),
+        popularityMultiplier: z.number().min(0.05).max(50).optional(),
+        allowSerendipity: z.boolean().optional(),
+        audienceTuning: audienceTuningSchema.optional(),
+        elapsedMs: z.number().nonnegative().optional(),
         status: z.enum(['waiting', 'running', 'paused', 'stopped', 'completed', 'off', 'error']),
         actualMode: prefsSchema.shape.simMode.optional(),
         configVersion: z.number().int().nonnegative().optional(),
@@ -483,7 +516,9 @@ export async function importBackup(
     for (const post of data.posts as unknown as Post[])
       if (!post.sim.actualMode || !post.sim.configVersion)
         throw new Error('投稿のシミュレーション状態がありません。');
-  for (const post of data.posts as unknown as Post[]) rebalanceMegaSimulation(post.sim, Date.now());
+  for (const post of data.posts as unknown as Post[])
+    if (!post.sim.strategy || post.sim.strategy === 'preset')
+      rebalanceMegaSimulation(post.sim, Date.now());
   validateReferences(data);
   for (const media of data.media) {
     const entry = zip.file(`media/${media.id}`);

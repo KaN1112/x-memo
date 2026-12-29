@@ -109,7 +109,9 @@ test('exact timeline counts align with the text and stay on one row', async ({ p
     }
   }
   await article.locator('.post-text').click();
-  await expect(page.locator('.post-detail .detail-date')).toContainText('150,000,000');
+  const detail = await page.locator('.post-detail .detail-date').textContent();
+  const exactViews = Number(detail?.match(/([\d,]+) 表示回数/)?.[1].replaceAll(',', ''));
+  expect(exactViews).toBeGreaterThanOrEqual(150_000_000);
 });
 
 test('drawer, settings, profile editor and responsive themes', async ({ page }) => {

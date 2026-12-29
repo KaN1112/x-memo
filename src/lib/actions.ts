@@ -1,7 +1,7 @@
 import { db } from './db';
 import { createSimulation } from './simulation';
 import { makeRules } from './simulation-rules';
-import { createFollowerState } from './follower-rules';
+import { createFollowerState, displayedFollowerCount } from './follower-rules';
 import { resolveMentionIds } from './mentions';
 import {
   type Account,
@@ -101,6 +101,14 @@ export async function createPost(
   const time = now(),
     postId = id();
   const selectedMode = account.simMode ?? prefs.simMode;
+  const strategy = account.simStrategy ?? prefs.simStrategy ?? 'preset';
+  const followerSnapshot =
+    strategy === 'preset'
+      ? 0
+      : displayedFollowerCount(
+          account,
+          await db.follows.where('followingId').equals(accountId).count(),
+        );
   const mentionIds = resolveMentionIds(body, await db.accounts.toArray());
   const sim = createSimulation(
     selectedMode,
@@ -110,8 +118,18 @@ export async function createPost(
         ? (account.simRules ?? makeRules('custom'))
         : (prefs.customRules ?? makeRules('custom'))
       : undefined,
+    strategy === 'preset'
+      ? undefined
+      : {
+          strategy,
+          followerSnapshot,
+          reactionRate: account.reactionRate ?? 1,
+          allowSerendipity: account.allowSerendipity ?? prefs.allowSerendipity ?? true,
+          tuning: prefs.audienceTuning,
+        },
   );
-  sim.source = account.simMode === undefined ? 'global' : 'account';
+  sim.source =
+    account.simMode === undefined && account.simStrategy === undefined ? 'global' : 'account';
   const post: Post = {
     id: postId,
     accountId,

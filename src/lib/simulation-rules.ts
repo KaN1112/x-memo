@@ -57,7 +57,11 @@ export function megaPhase(progress: number, seed: number): number {
   return Math.max(0, base + secondPeak);
 }
 export function rebalanceMegaSimulation(sim: SimState, time: number): boolean {
-  if (sim.actualMode !== 'mega_viral' || (sim.megaBalanceVersion ?? 0) >= MEGA_BALANCE_VERSION)
+  if (
+    (sim.strategy && sim.strategy !== 'preset') ||
+    sim.actualMode !== 'mega_viral' ||
+    (sim.megaBalanceVersion ?? 0) >= MEGA_BALANCE_VERSION
+  )
     return false;
   const duration = megaDuration(sim.seed);
   const nextRules = makeRules('mega_viral');

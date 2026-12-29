@@ -14,6 +14,40 @@ export const zeroCounts = (): Counts => ({
 import type { SimMode } from './modes';
 export type { SimMode } from './modes';
 export type CatchUp = 'immediate' | 'gradual' | 'foreground';
+export type EngagementStrategy = 'preset' | 'followers' | 'hybrid';
+export type Popularity = 'quiet' | 'normal' | 'popular' | 'buzz' | 'mega';
+export interface AudienceTuning {
+  reachMin: number;
+  reachMax: number;
+  likesMin: number;
+  likesMax: number;
+  repostsMin: number;
+  repostsMax: number;
+  repliesMin: number;
+  repliesMax: number;
+  quotesMin: number;
+  quotesMax: number;
+  bookmarksMin: number;
+  bookmarksMax: number;
+  followersMin: number;
+  followersMax: number;
+}
+export const defaultAudienceTuning: AudienceTuning = {
+  reachMin: 0.3,
+  reachMax: 3,
+  likesMin: 0.01,
+  likesMax: 0.08,
+  repostsMin: 0.03,
+  repostsMax: 0.25,
+  repliesMin: 0.005,
+  repliesMax: 0.08,
+  quotesMin: 0.002,
+  quotesMax: 0.05,
+  bookmarksMin: 0.02,
+  bookmarksMax: 0.2,
+  followersMin: 0.0001,
+  followersMax: 0.003,
+};
 export type FollowerMode = SimMode;
 export interface FollowerRules {
   acquisitionChance: number;
@@ -67,6 +101,14 @@ export interface SimState {
   /** Legacy records without this field used minutes; new records use seconds. */
   unit?: 'seconds';
   enabled: boolean;
+  strategy?: EngagementStrategy;
+  followerSnapshot?: number;
+  reactionRate?: number;
+  popularity?: Popularity;
+  popularityMultiplier?: number;
+  allowSerendipity?: boolean;
+  audienceTuning?: AudienceTuning;
+  elapsedMs?: number;
   mode: SimMode;
   actualMode?: Exclude<SimMode, 'random'>;
   source?: 'global' | 'account' | 'post' | 'legacy';
@@ -113,6 +155,9 @@ export interface Account {
   pinnedPostId?: string;
   simMode?: SimMode;
   simRules?: SimRules;
+  simStrategy?: EngagementStrategy;
+  reactionRate?: number;
+  allowSerendipity?: boolean;
   mutedIds: string[];
   blockedIds: string[];
 }
@@ -272,6 +317,9 @@ export interface AppPrefs {
   maxPostLength: number;
   catchUp: CatchUp;
   simMode: SimMode;
+  simStrategy?: EngagementStrategy;
+  allowSerendipity?: boolean;
+  audienceTuning?: AudienceTuning;
   customRules?: SimRules;
 }
 export const defaultPrefs: AppPrefs = {
@@ -283,6 +331,8 @@ export const defaultPrefs: AppPrefs = {
   maxPostLength: 280,
   catchUp: 'gradual',
   simMode: 'normal',
+  simStrategy: 'preset',
+  allowSerendipity: true,
 };
 export const id = () => crypto.randomUUID();
 export const now = () => Date.now();

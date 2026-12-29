@@ -289,6 +289,64 @@ test('account custom simulation and thread continuation', async ({ page }) => {
   await root.locator('.post-title button.muted').click();
   await expect(page.getByRole('article').filter({ hasText: 'Thread continuation' })).toBeVisible();
 });
+
+test('follower based engagement can switch to hybrid and preset per post', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('表示名').fill('Audience');
+  await page.getByLabel('ユーザーID').fill('audience_ui');
+  await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button', { name: 'エンゲージメントシミュレーション' }).click();
+  await page
+    .locator('.setting-row')
+    .filter({ hasText: 'エンゲージメント方式' })
+    .locator('select')
+    .selectOption('followers');
+  await expect(page.getByText('推定表示回数')).toBeVisible();
+  const rates = page.locator('details').filter({ hasText: '詳細な反応率' });
+  await rates.locator('summary').click();
+  const reach = rates.locator('.setting-row').filter({ hasText: '表示回数 / フォロワー' });
+  await reach.locator('input').first().fill('1');
+  await reach.locator('input').nth(1).fill('2');
+  await rates.getByRole('button', { name: '詳細設定を保存' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem('xmemo-ui') ?? '{}').state?.prefs?.audienceTuning
+            ?.reachMin,
+      ),
+    )
+    .toBe(1);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('button', { name: 'ホーム', exact: true }).click();
+  await page.getByLabel('投稿内容').fill('Follower based post');
+  await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
+  const post = page.getByRole('article').filter({ hasText: 'Follower based post' });
+  await post.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: '自動エンゲージメント設定' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('エンゲージメント方式')).toHaveValue('followers');
+  await expect(dialog.getByText('基準となるフォロワー数')).toBeVisible();
+  await dialog.getByLabel('エンゲージメント方式').selectOption('hybrid');
+  await dialog.getByLabel('モード').selectOption('fast');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await post.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: '自動エンゲージメント設定' }).click();
+  await expect(dialog.getByLabel('エンゲージメント方式')).toHaveValue('hybrid');
+  await expect(dialog.getByLabel('モード')).toHaveValue('fast');
+  await dialog.getByLabel('エンゲージメント方式').selectOption('preset');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await post.getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: '自動エンゲージメント設定' }).click();
+  await expect(dialog.getByLabel('エンゲージメント方式')).toHaveValue('preset');
+});
 test('English display persists across reload', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('表示名').fill('English User');

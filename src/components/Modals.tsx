@@ -32,6 +32,7 @@ import {
   type BookmarkFolder,
   type Counts,
   type Draft,
+  type EngagementStrategy,
   type Metric,
   type Post,
   type SimMode,
@@ -900,23 +901,33 @@ function EditSim({
 }) {
   const t = useT();
   const language = useUI((s) => s.prefs.language);
+  const audienceTuning = useUI((s) => s.prefs.audienceTuning);
   const current = useLiveQuery(() => db.posts.get(post.id), [post.id]) ?? post;
   const owner = useLiveQuery(() => db.accounts.get(post.accountId), [post.accountId]);
+  const localFollowers =
+    useLiveQuery(
+      () => db.follows.where('followingId').equals(post.accountId).count(),
+      [post.accountId],
+    ) ?? 0;
   const [clock, setClock] = useState(now());
   useEffect(() => {
     const timer = setInterval(() => setClock(now()), 1000);
     return () => clearInterval(timer);
   }, []);
   const [mode, setMode] = useState<SimMode>(post.sim?.mode ?? 'off'),
+    [strategy, setStrategy] = useState<EngagementStrategy>(post.sim?.strategy ?? 'preset'),
     [rules, setRules] = useState(post.sim?.customRules ?? makeRules('custom')),
     [status, setStatus] = useState<Post['sim']['status']>(post.sim?.status ?? 'off');
   const [reset, setReset] = useState(false);
+  const [refreshAudience, setRefreshAudience] = useState(false);
   const sim = current.sim;
   const earnedFollowers = owner?.followerSim?.earnedByPost[post.id] ?? 0;
   const estimatedFollowers =
-    sim.actualMode === 'mega_viral'
-      ? (sim.followerTarget ?? 50_000)
-      : Math.max(sim.followerTarget ?? 0, Math.floor(engagementScore(current, {}) * 0.03));
+    sim.strategy && sim.strategy !== 'preset'
+      ? (sim.followerTarget ?? 0)
+      : sim.actualMode === 'mega_viral'
+        ? (sim.followerTarget ?? 50_000)
+        : Math.max(sim.followerTarget ?? 0, Math.floor(engagementScore(current, {}) * 0.03));
   const followerGoal = Math.max(
     earnedFollowers,
     Math.min(owner?.followerSim?.rules.maxPerPost ?? 50_000, estimatedFollowers),
@@ -947,6 +958,46 @@ function EditSim({
         {t('数値はローカルのシミュレーションです。Xや外部ユーザーによる反応ではありません。')}
       </p>
       <dl className="sim-summary">
+        <div>
+          <dt>{t('適用中の方式')}</dt>
+          <dd>
+            {t(
+              {
+                preset: 'プリセット方式',
+                followers: 'フォロワー連動方式',
+                hybrid: 'ハイブリッド方式',
+              }[sim.strategy ?? 'preset'],
+            )}
+          </dd>
+        </div>
+        {sim.strategy && sim.strategy !== 'preset' && (
+          <>
+            <div>
+              <dt>{t('基準となるフォロワー数')}</dt>
+              <dd>{formatExactCount(sim.followerSnapshot ?? 0, language)}</dd>
+            </div>
+            <div>
+              <dt>{t('投稿の人気度')}</dt>
+              <dd>
+                {sim.popularity
+                  ? t(
+                      {
+                        quiet: '反応が少ない',
+                        normal: '通常',
+                        popular: '人気',
+                        buzz: 'バズ',
+                        mega: '大バズ',
+                      }[sim.popularity],
+                    )
+                  : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('アカウントの反応率')}</dt>
+              <dd>{sim.reactionRate ?? 1}×</dd>
+            </div>
+          </>
+        )}
         <div>
           <dt>{t('選択中のモード')}</dt>
           <dd>{modeLabel(sim.mode, language)}</dd>
@@ -1003,25 +1054,78 @@ function EditSim({
         </div>
       </div>
       <div className="field">
-        <label htmlFor="post-sim-mode">{t('モード')}</label>
+        <label htmlFor="post-sim-strategy">{t('エンゲージメント方式')}</label>
         <select
-          id="post-sim-mode"
-          value={mode}
+          id="post-sim-strategy"
+          value={strategy}
           onChange={(e) => {
-            const next = e.target.value as SimMode;
-            setMode(next);
-            setStatus(next === 'off' ? 'off' : 'running');
-            if (next === 'custom') setRules(sim.customRules ?? makeRules('custom'));
+            const selected = e.target.value as EngagementStrategy;
+            setStrategy(selected);
+            if (selected === 'followers' && mode !== 'off') setMode('normal');
+            if (mode !== 'off') setStatus('running');
           }}
         >
-          {SIM_MODES.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m[language]}
-            </option>
-          ))}
+          <option value="preset">{t('プリセット方式')}</option>
+          <option value="followers">{t('フォロワー連動方式')}</option>
+          <option value="hybrid">{t('ハイブリッド方式')}</option>
         </select>
       </div>
-      {mode === 'custom' && <SimRulesEditor rules={rules} onChange={setRules} />}
+      {strategy !== 'preset' && (
+        <>
+          <p className="help">
+            {t('現在のフォロワー数')}:{' '}
+            {formatExactCount(owner ? displayedFollowerCount(owner, localFollowers) : 0, language)}
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={refreshAudience}
+              onChange={(e) => setRefreshAudience(e.target.checked)}
+            />{' '}
+            {t('現在のフォロワー数で再計算')}
+          </label>
+        </>
+      )}
+      {strategy === 'followers' ? (
+        <div className="field">
+          <label htmlFor="post-audience-enabled">{t('自動増加')}</label>
+          <select
+            id="post-audience-enabled"
+            value={mode === 'off' ? 'off' : 'on'}
+            onChange={(e) => {
+              const enabled = e.target.value === 'on';
+              setMode(enabled ? 'normal' : 'off');
+              setStatus(enabled ? 'running' : 'off');
+            }}
+          >
+            <option value="on">ON</option>
+            <option value="off">OFF</option>
+          </select>
+        </div>
+      ) : (
+        <div className="field">
+          <label htmlFor="post-sim-mode">{t('モード')}</label>
+          <select
+            id="post-sim-mode"
+            value={mode}
+            onChange={(e) => {
+              const next = e.target.value as SimMode;
+              setMode(next);
+              setStatus(next === 'off' ? 'off' : 'running');
+              if (next === 'custom') setRules(sim.customRules ?? makeRules('custom'));
+            }}
+          >
+            {SIM_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m[language]}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {strategy !== 'followers' && mode === 'custom' && (
+        <SimRulesEditor rules={rules} onChange={setRules} />
+      )}
       <div className="field">
         <label htmlFor="post-sim-status">{t('状態')}</label>
         <select
@@ -1043,26 +1147,59 @@ function EditSim({
         <button
           className="primary"
           onClick={async () => {
-            if (mode === 'custom') {
+            if (strategy !== 'followers' && mode === 'custom') {
               const error = validateRules(rules);
               if (error) {
                 alert(error);
                 return;
               }
             }
-            await db.transaction('rw', db.posts, async () => {
+            await db.transaction('rw', [db.posts, db.accounts, db.follows], async () => {
               const latest = await db.posts.get(post.id);
               if (!latest) throw new Error('投稿が見つかりません。');
               const old = latest.sim;
+              const latestOwner = await db.accounts.get(post.accountId);
+              const latestLocalFollowers = await db.follows
+                .where('followingId')
+                .equals(post.accountId)
+                .count();
+              const strategyChanged = strategy !== (old.strategy ?? 'preset');
+              const audience =
+                strategy === 'preset'
+                  ? undefined
+                  : {
+                      strategy,
+                      followerSnapshot:
+                        strategyChanged || refreshAudience
+                          ? latestOwner
+                            ? displayedFollowerCount(latestOwner, latestLocalFollowers)
+                            : 0
+                          : (old.followerSnapshot ?? 0),
+                      reactionRate: latestOwner?.reactionRate ?? old.reactionRate ?? 1,
+                      allowSerendipity:
+                        latestOwner?.allowSerendipity ?? old.allowSerendipity ?? true,
+                      tuning:
+                        strategyChanged || refreshAudience
+                          ? audienceTuning
+                          : (old.audienceTuning ?? audienceTuning),
+                    };
               const changed =
+                strategyChanged ||
+                refreshAudience ||
                 mode !== old.mode ||
                 (mode === 'custom' &&
                   JSON.stringify(rules) !== JSON.stringify(old.customRules ?? old.rules));
               const updated = reset
-                ? createSimulation(mode, now(), mode === 'custom' ? rules : undefined)
+                ? createSimulation(mode, now(), mode === 'custom' ? rules : undefined, audience)
                 : changed ||
                     (status === 'running' && ['completed', 'stopped', 'error'].includes(old.status))
-                  ? reconfigureSimulation(old, mode, now(), mode === 'custom' ? rules : undefined)
+                  ? reconfigureSimulation(
+                      old,
+                      mode,
+                      now(),
+                      mode === 'custom' ? rules : undefined,
+                      audience,
+                    )
                   : { ...old };
               updated.source = 'post';
               updated.configVersion = (old.configVersion ?? 1) + 1;

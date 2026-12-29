@@ -9,6 +9,12 @@ import {
 import { pickRandomMode, parseMode } from './modes';
 import { runFollowerTick } from './follower-simulation';
 import { rebaseOverridesAfterSimulationReset } from './counts';
+import { defaultAudienceTuning } from './model';
+import {
+  advanceAudienceSimulation,
+  createAudienceSimulation,
+  type AudienceOptions,
+} from './audience-simulation';
 export { makeRules } from './simulation-rules';
 export { displayedCounts } from './counts';
 import {
@@ -60,7 +66,14 @@ function roll(sim: SimState) {
   return value;
 }
 const trends: Trend[] = ['quiet', 'slow', 'average', 'popular', 'viral', 'late'];
-export function createSimulation(mode: SimMode, time = now(), custom?: SimRules): SimState {
+export function createSimulation(
+  mode: SimMode,
+  time = now(),
+  custom?: SimRules,
+  audience?: AudienceOptions,
+): SimState {
+  if (audience && !(audience.strategy === 'hybrid' && mode === 'custom'))
+    return createAudienceSimulation(mode, time, audience);
   const seed = Math.floor(Math.random() * 0x7fffffff);
   parseMode(mode);
   const effectiveMode = mode === 'random' ? pickRandomMode(Math.random()) : mode;
@@ -154,6 +167,20 @@ export function createSimulation(mode: SimMode, time = now(), custom?: SimRules)
         : Math.round(sim.targets.views * 0.025 * (0.3 + roll(sim) * 0.7));
   if (mode !== 'off' && metrics.every((metric) => sim.targets[metric] === 0))
     sim.status = 'completed';
+  if (audience) {
+    sim.strategy = audience.strategy;
+    sim.followerSnapshot = audience.followerSnapshot;
+    sim.reactionRate = audience.reactionRate;
+    sim.allowSerendipity = audience.allowSerendipity;
+    sim.audienceTuning = audience.tuning ?? defaultAudienceTuning;
+    sim.followerTarget = Math.min(
+      5000,
+      Math.round(
+        (sim.targets.views * (sim.audienceTuning.followersMin + sim.audienceTuning.followersMax)) /
+          2,
+      ),
+    );
+  }
   return sim;
 }
 const megaRates: Record<Metric, [number, number]> = {
@@ -169,11 +196,23 @@ export function reconfigureSimulation(
   mode: SimMode,
   time = now(),
   custom?: SimRules,
+  audience?: AudienceOptions,
 ): SimState {
+  const retained =
+    audience && previous.strategy === audience.strategy
+      ? {
+          ...audience,
+          seed: previous.seed,
+          popularity: previous.popularity,
+          popularityMultiplier: previous.popularityMultiplier,
+          tuning: previous.audienceTuning ?? audience.tuning,
+        }
+      : audience;
   const fresh = createSimulation(
     mode,
     time,
     mode === 'custom' ? (custom ?? previous.customRules ?? makeRules('custom')) : undefined,
+    retained,
   );
   fresh.source = 'post';
   fresh.configVersion = (previous.configVersion ?? 1) + 1;
@@ -240,6 +279,8 @@ export function advanceSimulation(
   catchUp: AppPrefs['catchUp'],
   maxSteps = 1,
 ): Post | null {
+  if (post.sim.strategy && post.sim.strategy !== 'preset' && post.sim.actualMode !== 'custom')
+    return advanceAudienceSimulation(post, time, catchUp);
   const sim = structuredClone(post.sim);
   const rebalanced = rebalanceMegaSimulation(sim, time);
   if (rebalanced && sim.status === 'completed') return { ...post, sim };
@@ -333,6 +374,18 @@ export function resetSimulation(post: Post): Post {
     post.sim.mode,
     now(),
     post.sim.mode === 'custom' ? (post.sim.customRules ?? post.sim.rules) : undefined,
+    post.sim.strategy && post.sim.strategy !== 'preset'
+      ? {
+          strategy: post.sim.strategy,
+          followerSnapshot: post.sim.followerSnapshot ?? 0,
+          reactionRate: post.sim.reactionRate ?? 1,
+          allowSerendipity: post.sim.allowSerendipity ?? true,
+          seed: post.sim.seed,
+          popularity: post.sim.popularity,
+          popularityMultiplier: post.sim.popularityMultiplier,
+          tuning: post.sim.audienceTuning,
+        }
+      : undefined,
   );
   sim.source = 'post';
   sim.configVersion = (post.sim.configVersion ?? 1) + 1;
