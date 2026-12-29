@@ -221,6 +221,17 @@ export class XmemoDB extends Dexie {
     this.version(10).stores({
       accounts: 'id, &handle, createdAt, affiliationAccountId',
     });
+    this.version(11)
+      .stores({})
+      .upgrade(async (tx) => {
+        const time = Date.now();
+        await tx
+          .table<Post, string>('posts')
+          .toCollection()
+          .modify((post) => {
+            if (post.sim) rebalanceMegaSimulation(post.sim, time);
+          });
+      });
   }
 }
 export const db = new XmemoDB();

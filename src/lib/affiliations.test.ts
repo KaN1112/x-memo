@@ -126,7 +126,7 @@ it('round trips full backup, remaps merged IDs, and excludes external affiliatio
   await setAffiliation(member.id, organization.id);
   const backup = await exportBackup();
   const zip = await JSZip.loadAsync(backup);
-  expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(10);
+  expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(11);
   await importBackup(new File([backup], 'full.zip'), 'replace');
   expect((await db.accounts.get(member.id))?.affiliationAccountId).toBe(organization.id);
   await importBackup(new File([backup], 'full.zip'), 'merge');

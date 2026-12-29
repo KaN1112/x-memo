@@ -247,6 +247,7 @@ const english: Record<string, string> = {
   ヘッダー画像: 'Header image',
   '認証マーク（ローカル装飾）': 'Badge (local decoration)',
   所属バッジ: 'Affiliation badge',
+  フォローされています: 'Follows you',
   自分の組織バッジを表示する: 'Show my organization badge',
   '自己表示をOFFにしても、所属メンバーのバッジには組織画像が表示されます。':
     'Turning off your own badge does not hide it from affiliated members.',

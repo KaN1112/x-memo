@@ -168,7 +168,7 @@ describe('local accounts and posts', () => {
     expect(restored.base.likes).toBe(1234);
     expect(restored.sim.increments.views).toBe(6_000_000);
     expect(restored.sim.targets.views).toBe(6_000_000);
-    expect(restored.sim.followerTarget).toBeLessThanOrEqual(5_000);
+    expect(restored.sim.followerTarget).toBeLessThanOrEqual(25_000);
     expect(restored.sim.status).toBe('completed');
   });
   it('imports an account backup with its polls and without foreign post links', async () => {

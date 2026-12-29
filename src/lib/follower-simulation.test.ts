@@ -167,7 +167,7 @@ describe('automatic follower simulation', () => {
       },
     ]);
     const zip = await JSZip.loadAsync(await exportBackup());
-    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(10);
+    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(11);
     await importBackup(
       new File([await exportBackup()], 'followers.zip', { type: 'application/zip' }),
       'replace',
@@ -208,7 +208,7 @@ describe('automatic follower simulation', () => {
       defaultPrefs,
     )!;
     expect(gained.event?.delta).toBeGreaterThanOrEqual(1);
-    expect(gained.event?.delta).toBeLessThanOrEqual(5);
+    expect(gained.event?.delta).toBeLessThanOrEqual(25);
     const expired = advanceFollowerState(
       gained.account,
       [candidate],
@@ -219,5 +219,43 @@ describe('automatic follower simulation', () => {
     )!;
     expect(expired.event).toBeUndefined();
     expect(expired.account.followerSim?.increments).toBe(gained.account.followerSim?.increments);
+  });
+  it('gains substantially more followers during a Mega Viral peak while respecting the target', async () => {
+    const account = await createAccount({ name: 'Peak', handle: 'mega_peak' });
+    const state = createFollowerState(0);
+    state.linked = false;
+    state.mode = 'mega_viral';
+    state.seed = 1;
+    state.nextAt = 720_000;
+    state.updatedAt = 719_000;
+    let current: typeof account = { ...account, followerSim: state };
+    const candidate = {
+      postId: 'peak-post',
+      score: 1_000_000,
+      createdAt: 0,
+      trend: 'viral' as const,
+      mode: 'mega_viral' as const,
+      followerTarget: 25_000,
+      duration: 1800,
+      seed: 1,
+    };
+    let gained = 0;
+    for (let second = 0; second < 100; second++) {
+      const result = advanceFollowerState(
+        current,
+        [candidate],
+        gained,
+        0,
+        720_000 + second * 1000,
+        defaultPrefs,
+      );
+      if (!result) continue;
+      current = result.account;
+      gained += Math.max(0, result.event?.delta ?? 0);
+    }
+    expect(gained).toBeGreaterThan(500);
+    expect(gained).toBeLessThan(2_500);
+    expect(current.followerSim?.earnedByPost[candidate.postId]).toBe(gained);
+    expect(await db.notifications.count()).toBe(0);
   });
 });

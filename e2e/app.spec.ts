@@ -51,6 +51,59 @@ test('mobile layout', async ({ page }) => {
   await page.waitForTimeout(3200);
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
 });
+test('profile shows follows you only for a real local follow of the active account', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByLabel('表示名').fill('Alice');
+  await page.getByLabel('ユーザーID').fill('alice');
+  await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  await page.getByLabel('投稿内容').fill('Alice profile link');
+  await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
+  await page.locator('.account-switch').click();
+  await page.getByRole('button', { name: 'アカウントを追加' }).click();
+  await page.getByLabel('表示名').fill('Bob');
+  await page.getByLabel('ユーザーID').fill('bob');
+  await page
+    .getByRole('dialog', { name: 'アカウントを追加' })
+    .getByRole('button', { name: '作成', exact: true })
+    .click();
+  await page.getByLabel('投稿内容').fill('Bob profile link');
+  await page.locator('.composer.inline').getByRole('button', { name: 'ポストする' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Alice profile link' })
+    .locator('.post-title button')
+    .first()
+    .click();
+  await expect(page.locator('.profile-handle-line')).toContainText('@alice');
+  await expect(page.locator('.follows-you')).toHaveCount(0);
+  await page.locator('.profile-actions .outline').click();
+  await page.locator('.account-switch').click();
+  await page.locator('.popover .menu-item').filter({ hasText: '@alice' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Bob profile link' })
+    .locator('.post-title button')
+    .first()
+    .click();
+  await expect(page.locator('.profile-handle-line')).toContainText('@bob');
+  await expect(page.locator('.follows-you')).toHaveText('フォローされています');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.follows-you')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.reload();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Bob profile link' })
+    .locator('.post-title button')
+    .first()
+    .click();
+  await expect(page.locator('.follows-you')).toHaveText('フォローされています');
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.follows-you')).toHaveCount(0);
+});
 test('works after a cached offline reload', async ({ page, context }) => {
   await page.goto('/');
   await page.getByLabel('表示名').fill('Offline');

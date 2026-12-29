@@ -9,7 +9,7 @@ import {
   reconfigureSimulation,
   runSimulationTick,
 } from './simulation';
-import { makeRules, megaPhase, megaRanges } from './simulation-rules';
+import { makeRules, megaPhase, megaRanges, rebalanceMegaSimulation } from './simulation-rules';
 import { modeLabel, pickRandomMode } from './modes';
 
 beforeEach(async () => {
@@ -160,8 +160,8 @@ describe('independent engagement modes', () => {
       expect(sim.targets[metric]).toBeGreaterThanOrEqual(megaRanges[metric][0]);
       expect(sim.targets[metric]).toBeLessThanOrEqual(megaRanges[metric][1]);
     }
-    expect(sim.followerTarget).toBeGreaterThanOrEqual(100);
-    expect(sim.followerTarget).toBeLessThanOrEqual(5000);
+    expect(sim.followerTarget).toBeGreaterThanOrEqual(500);
+    expect(sim.followerTarget).toBeLessThanOrEqual(25_000);
     expect(megaPhase(0.4, sim.seed)).toBeGreaterThan(megaPhase(0.05, sim.seed));
     expect(megaPhase(0.9, sim.seed)).toBeLessThan(megaPhase(0.4, sim.seed) / 10);
     const post = {
@@ -181,6 +181,26 @@ describe('independent engagement modes', () => {
     for (const metric of metrics)
       expect(finished.sim.increments[metric]).toBeLessThanOrEqual(finished.sim.targets[metric]);
     expect(advanceSimulation(finished, start + 86_400_000, 'immediate')).toBeNull();
+  });
+  it('rebalances saved Mega Viral goals once without lowering earned counts', () => {
+    const sim = createSimulation('mega_viral', 1_000);
+    sim.megaBalanceVersion = 2;
+    sim.targets.replies = 1_000;
+    sim.targets.quotes = 500;
+    sim.targets.bookmarks = 2_000;
+    sim.increments.replies = 900;
+    sim.followerTarget = 4_000;
+    const views = sim.targets.views;
+    const likes = sim.targets.likes;
+    expect(rebalanceMegaSimulation(sim, 2_000)).toBe(true);
+    expect(sim.targets.replies).toBe(900);
+    expect(sim.targets.quotes).toBe(400);
+    expect(sim.targets.bookmarks).toBe(1_600);
+    expect(sim.targets.views).toBe(views);
+    expect(sim.targets.likes).toBe(likes);
+    expect(sim.followerTarget).toBe(20_000);
+    expect(sim.megaBalanceVersion).toBe(3);
+    expect(rebalanceMegaSimulation(sim, 3_000)).toBe(false);
   });
   it('keeps concurrent Mega Viral posts independent and leaves unmet goals unmet', () => {
     const posts = Array.from({ length: 10 }, (_, index) => {

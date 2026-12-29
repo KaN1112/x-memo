@@ -1,6 +1,6 @@
 import { db } from './db';
 import { createFollowerState, displayedFollowerCount, makeFollowerRules } from './follower-rules';
-import { megaPhase } from './simulation-rules';
+import { MEGA_FOLLOWER_LIMIT, megaPhase } from './simulation-rules';
 import { displayedCounts } from './counts';
 import {
   type Account,
@@ -89,10 +89,10 @@ export function advanceFollowerState(
       : mega
         ? mode === 'custom'
           ? rules.maxPerPost
-          : (candidate.followerTarget ?? 5_000)
+          : (candidate.followerTarget ?? MEGA_FOLLOWER_LIMIT)
         : Math.max(candidate.followerTarget ?? 0, Math.floor(candidate.score * 0.03));
     const cap = Math.min(
-      mode === 'custom' ? rules.maxPerPost : mega ? 5_000 : rules.maxPerPost,
+      mode === 'custom' ? rules.maxPerPost : mega ? MEGA_FOLLOWER_LIMIT : rules.maxPerPost,
       adaptiveTarget,
     );
     const duration = audience
@@ -130,7 +130,7 @@ export function advanceFollowerState(
   let event: FollowerEvent | undefined;
   const dayLimit =
     weighted.some((item) => item.mega) && mode !== 'custom'
-      ? Math.max(rules.maxPerDay, 5_000)
+      ? Math.max(rules.maxPerDay, MEGA_FOLLOWER_LIMIT)
       : rules.maxPerDay;
   if (mode !== 'off' && dailyGain < dayLimit && weighted.length && roll(state) < 1 - miss) {
     const sum = weighted.reduce((total, item) => total + item.chance, 0);
@@ -138,7 +138,7 @@ export function advanceFollowerState(
     const selected =
       weighted.find((item) => (pick -= item.chance) <= 0) ?? weighted[weighted.length - 1];
     const gain = Math.min(
-      selected.mega ? 1 + Math.floor(roll(state) * 5) : 1,
+      selected.mega ? 1 + Math.floor(roll(state) * (mode === 'custom' ? 5 : 25)) : 1,
       selected.cap - (state.earnedByPost[selected.postId] ?? 0),
       dayLimit - dailyGain,
     );

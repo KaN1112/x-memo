@@ -22,8 +22,18 @@ const modeFactor: Record<SimMode, number> = {
 export const megaRanges: Record<Metric, [number, number]> = {
   views: [300_000, 5_000_000],
   likes: [5_000, 100_000],
-  replies: [100, 3_000],
+  replies: [80, 2_400],
   reposts: [500, 15_000],
+  quotes: [40, 1_600],
+  bookmarks: [400, 12_000],
+};
+export const MEGA_FOLLOWER_LIMIT = 25_000;
+export const MEGA_FOLLOWER_MULTIPLIER = 5;
+export const MEGA_SECONDARY_FACTOR = 0.8;
+const reducedMegaMetrics = ['replies', 'quotes', 'bookmarks'] as const;
+const previousMegaRanges: Record<Metric, [number, number]> = {
+  ...megaRanges,
+  replies: [100, 3_000],
   quotes: [50, 2_000],
   bookmarks: [500, 15_000],
 };
@@ -35,7 +45,7 @@ const oldMegaRanges: Record<Metric, [number, number]> = {
   quotes: [100, 15_000],
   bookmarks: [1_000, 100_000],
 };
-export const MEGA_BALANCE_VERSION = 2;
+export const MEGA_BALANCE_VERSION = 3;
 export function megaDuration(seed: number): number {
   const mixed = Math.imul((seed ^ 0x4a39b70d) >>> 0, 0x9e3779b1) >>> 0;
   const draw = mixed / 4294967296;
@@ -57,38 +67,53 @@ export function megaPhase(progress: number, seed: number): number {
   return Math.max(0, base + secondPeak);
 }
 export function rebalanceMegaSimulation(sim: SimState, time: number): boolean {
-  if (
-    (sim.strategy && sim.strategy !== 'preset') ||
-    sim.actualMode !== 'mega_viral' ||
-    (sim.megaBalanceVersion ?? 0) >= MEGA_BALANCE_VERSION
-  )
-    return false;
-  const duration = megaDuration(sim.seed);
-  const nextRules = makeRules('mega_viral');
-  for (const metric of metrics) {
-    const [oldMin, oldMax] = oldMegaRanges[metric];
-    const [newMin, newMax] = megaRanges[metric];
-    const oldTarget = sim.targets[metric];
-    const reach = Math.max(0, Math.min(1, (oldTarget - oldMin) / (oldMax - oldMin)));
-    sim.targets[metric] = Math.max(
-      sim.increments[metric],
-      Math.round(newMin + reach * (newMax - newMin)),
-    );
-    nextRules[metric].duration = duration;
-    sim.nextAt[metric] = Math.max(
-      sim.startedAt + 1000,
-      Math.min(sim.nextAt[metric] ?? time + 1000, time + 1000),
-    );
+  const audience = Boolean(sim.strategy && sim.strategy !== 'preset');
+  const mega =
+    sim.actualMode === 'mega_viral' ||
+    (audience && sim.actualMode !== 'custom' && sim.popularity === 'mega');
+  if (!mega || (sim.megaBalanceVersion ?? 0) >= MEGA_BALANCE_VERSION) return false;
+  if (!audience && (sim.megaBalanceVersion ?? 0) < 2) {
+    const duration = megaDuration(sim.seed);
+    const nextRules = makeRules('mega_viral');
+    for (const metric of metrics) {
+      const [oldMin, oldMax] = oldMegaRanges[metric];
+      const [newMin, newMax] = previousMegaRanges[metric];
+      const oldTarget = sim.targets[metric];
+      const reach = Math.max(0, Math.min(1, (oldTarget - oldMin) / (oldMax - oldMin)));
+      sim.targets[metric] = Math.max(
+        sim.increments[metric],
+        Math.round(newMin + reach * (newMax - newMin)),
+      );
+      nextRules[metric].duration = duration;
+      sim.nextAt[metric] = Math.max(
+        sim.startedAt + 1000,
+        Math.min(sim.nextAt[metric] ?? time + 1000, time + 1000),
+      );
+    }
+    sim.rules = nextRules;
+    if (sim.followerTarget !== undefined) {
+      const reach = Math.max(0, Math.min(1, (sim.followerTarget - 500) / 49_500));
+      sim.followerTarget = Math.round(100 + 4900 * reach);
+    }
   }
-  sim.rules = nextRules;
-  if (sim.followerTarget !== undefined) {
-    const reach = Math.max(0, Math.min(1, (sim.followerTarget - 500) / 49_500));
-    sim.followerTarget = Math.round(100 + 4900 * reach);
+  for (const metric of reducedMegaMetrics) {
+    const previous = sim.targets[metric];
+    const target = Math.max(sim.increments[metric], Math.round(previous * MEGA_SECONDARY_FACTOR));
+    sim.targets[metric] = target;
+    sim.speeds[metric] *= MEGA_SECONDARY_FACTOR;
+    sim.rules[metric].minTarget = target;
+    sim.rules[metric].maxTarget = target;
   }
+  if (sim.followerTarget !== undefined)
+    sim.followerTarget = Math.min(
+      MEGA_FOLLOWER_LIMIT,
+      Math.round(sim.followerTarget * MEGA_FOLLOWER_MULTIPLIER),
+    );
   sim.megaBalanceVersion = MEGA_BALANCE_VERSION;
   if (
+    !audience &&
     (sim.status === 'running' || sim.status === 'waiting') &&
-    (time >= sim.startedAt + duration * 1000 ||
+    (time >= sim.startedAt + sim.rules.views.duration * 1000 ||
       metrics.every((metric) => sim.increments[metric] >= sim.targets[metric]))
   )
     sim.status = 'completed';

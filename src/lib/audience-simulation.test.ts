@@ -75,6 +75,27 @@ describe('follower based engagement', () => {
       }),
     ).toThrow();
   });
+  it('raises Mega Viral follower goals while slightly reducing replies, quotes and bookmarks', () => {
+    const regular = createAudienceSimulation('normal', 0, {
+      ...audience(100_000),
+      popularity: 'normal',
+      popularityMultiplier: 1,
+    });
+    const mega = createAudienceSimulation('normal', 0, {
+      ...audience(100_000),
+      popularity: 'mega',
+      popularityMultiplier: 1,
+    });
+    expect(mega.targets.views).toBe(regular.targets.views);
+    expect(mega.targets.likes).toBe(regular.targets.likes);
+    expect(mega.targets.reposts).toBe(regular.targets.reposts);
+    for (const metric of ['replies', 'quotes', 'bookmarks'] as const)
+      expect(Math.abs(mega.targets[metric] - regular.targets[metric] * 0.8)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs((mega.followerTarget ?? 0) - (regular.followerTarget ?? 0) * 5),
+    ).toBeLessThanOrEqual(3);
+    expect(mega.megaBalanceVersion).toBe(3);
+  });
 
   it('keeps popularity seeded and can disable accidental viral draws', () => {
     const observed = new Set<string>();

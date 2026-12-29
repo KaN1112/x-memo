@@ -127,9 +127,52 @@ it('rebalances saved Mega Viral posts without reducing earned or manual counts',
     expect(post.sim.targets.views).toBe(6_000_000);
     expect(post.sim.rules.views.duration).toBeGreaterThanOrEqual(900);
     expect(post.sim.rules.views.duration).toBeLessThanOrEqual(3600);
-    expect(post.sim.followerTarget).toBeLessThanOrEqual(5000);
+    expect(post.sim.followerTarget).toBeLessThanOrEqual(25_000);
     expect(post.sim.status).toBe('completed');
-    expect(post.sim.megaBalanceVersion).toBe(2);
+    expect(post.sim.megaBalanceVersion).toBe(3);
+  } finally {
+    await upgraded.delete();
+  }
+});
+
+it('upgrades version 10 Mega Viral goals without changing earned counts or custom posts', async () => {
+  const name = `xmemo-migration-${crypto.randomUUID()}`;
+  const legacy = new Dexie(name);
+  legacy.version(10).stores({ posts: 'id, accountId, createdAt, sim.status' });
+  await legacy.open();
+  const startedAt = Date.now() - 60_000;
+  const mega = createSimulation('mega_viral', startedAt);
+  mega.megaBalanceVersion = 2;
+  mega.targets.replies = 1000;
+  mega.targets.quotes = 500;
+  mega.targets.bookmarks = 2000;
+  mega.increments.replies = 900;
+  mega.followerTarget = 4000;
+  const custom = createSimulation('custom', startedAt);
+  const post = (id: string, sim: typeof mega) => ({
+    id,
+    accountId: 'a',
+    body: 'Keep',
+    createdAt: startedAt,
+    updatedAt: startedAt,
+    mediaIds: [],
+    base: { ...zeroCounts(), likes: 1234 },
+    sim,
+  });
+  await legacy.table('posts').bulkAdd([post('mega-v10', mega), post('custom-v10', custom)]);
+  legacy.close();
+  const upgraded = new XmemoDB(name);
+  try {
+    await upgraded.open();
+    const currentMega = (await upgraded.posts.get('mega-v10'))!;
+    expect(currentMega.base.likes).toBe(1234);
+    expect(currentMega.sim.increments.replies).toBe(900);
+    expect(currentMega.sim.targets.replies).toBe(900);
+    expect(currentMega.sim.targets.quotes).toBe(400);
+    expect(currentMega.sim.targets.bookmarks).toBe(1600);
+    expect(currentMega.sim.followerTarget).toBe(20_000);
+    expect(currentMega.sim.megaBalanceVersion).toBe(3);
+    expect((await upgraded.posts.get('custom-v10'))?.sim.targets).toEqual(custom.targets);
   } finally {
     await upgraded.delete();
   }

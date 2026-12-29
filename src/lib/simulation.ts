@@ -4,6 +4,7 @@ import {
   megaDuration,
   megaPhase,
   MEGA_BALANCE_VERSION,
+  MEGA_FOLLOWER_MULTIPLIER,
   rebalanceMegaSimulation,
 } from './simulation-rules';
 import { pickRandomMode, parseMode } from './modes';
@@ -163,7 +164,10 @@ export function createSimulation(
     effectiveMode === 'off'
       ? undefined
       : effectiveMode === 'mega_viral'
-        ? Math.round(100 + 4900 * Math.pow(megaReach, 1.2) * (0.85 + 0.15 * roll(sim)))
+        ? Math.round(
+            (100 + 4900 * Math.pow(megaReach, 1.2) * (0.85 + 0.15 * roll(sim))) *
+              MEGA_FOLLOWER_MULTIPLIER,
+          )
         : Math.round(sim.targets.views * 0.025 * (0.3 + roll(sim) * 0.7));
   if (mode !== 'off' && metrics.every((metric) => sim.targets[metric] === 0))
     sim.status = 'completed';

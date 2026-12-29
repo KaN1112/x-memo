@@ -1849,6 +1849,14 @@ function ProfileView({
     return () => URL.revokeObjectURL(url);
   }, [media]);
   const own = active?.id === account.id;
+  const followsYou =
+    !own &&
+    Boolean(
+      active &&
+      follows.some(
+        (follow) => follow.followerId === account.id && follow.followingId === active.id,
+      ),
+    );
   const selected = posts.filter((p) =>
     tab === 'リポスト'
       ? reposts.some((r) => r.accountId === account.id && r.postId === p.id)
@@ -1909,7 +1917,10 @@ function ProfileView({
           <span className="profile-name-text">{account.name}</span>
           <IdentityMarks account={account} size={21} onProfile={onProfile} />
         </h2>
-        <div className="muted">@{account.handle}</div>
+        <div className="profile-handle-line">
+          <span className="muted">@{account.handle}</span>
+          {followsYou && <span className="follows-you">{t('フォローされています')}</span>}
+        </div>
         {account.bio && (
           <p className="profile-bio">
             <RichText

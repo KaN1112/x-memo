@@ -1,5 +1,11 @@
 import { pickRandomMode } from './modes';
 import {
+  MEGA_BALANCE_VERSION,
+  MEGA_FOLLOWER_LIMIT,
+  MEGA_FOLLOWER_MULTIPLIER,
+  MEGA_SECONDARY_FACTOR,
+} from './simulation-rules';
+import {
   type AppPrefs,
   type AudienceTuning,
   type Counts,
@@ -114,6 +120,7 @@ export function createAudienceSimulation(
   const selectedMode = options.strategy === 'followers' && mode !== 'off' ? 'normal' : mode;
   const actualMode = selectedMode === 'random' ? pickRandomMode(roll()) : selectedMode;
   const popularity = options.popularity ?? popularityFromDraw(roll(), options.allowSerendipity);
+  const mega = popularity === 'mega' || actualMode === 'mega_viral';
   const [low, high, minDuration, maxDuration] = popularityRange[popularity];
   const popularityMultiplier = options.popularityMultiplier ?? low + roll() * (high - low);
   const followerSnapshot = Math.max(0, Math.floor(options.followerSnapshot));
@@ -139,15 +146,21 @@ export function createAudienceSimulation(
       caps.reposts,
     ),
     replies: bounded(
-      likes * (tuning.repliesMin + roll() * (tuning.repliesMax - tuning.repliesMin)),
+      likes *
+        (tuning.repliesMin + roll() * (tuning.repliesMax - tuning.repliesMin)) *
+        (mega ? MEGA_SECONDARY_FACTOR : 1),
       caps.replies,
     ),
     quotes: bounded(
-      likes * (tuning.quotesMin + roll() * (tuning.quotesMax - tuning.quotesMin)),
+      likes *
+        (tuning.quotesMin + roll() * (tuning.quotesMax - tuning.quotesMin)) *
+        (mega ? MEGA_SECONDARY_FACTOR : 1),
       caps.quotes,
     ),
     bookmarks: bounded(
-      likes * (tuning.bookmarksMin + roll() * (tuning.bookmarksMax - tuning.bookmarksMin)),
+      likes *
+        (tuning.bookmarksMin + roll() * (tuning.bookmarksMax - tuning.bookmarksMin)) *
+        (mega ? MEGA_SECONDARY_FACTOR : 1),
       caps.bookmarks,
     ),
   };
@@ -177,6 +190,7 @@ export function createAudienceSimulation(
     unit: 'seconds',
     enabled: mode !== 'off',
     strategy: options.strategy,
+    megaBalanceVersion: mega ? MEGA_BALANCE_VERSION : undefined,
     followerSnapshot,
     reactionRate,
     popularity,
@@ -215,8 +229,10 @@ export function createAudienceSimulation(
       mode === 'off'
         ? 0
         : bounded(
-            views * (tuning.followersMin + roll() * (tuning.followersMax - tuning.followersMin)),
-            5000,
+            views *
+              (tuning.followersMin + roll() * (tuning.followersMax - tuning.followersMin)) *
+              (mega ? MEGA_FOLLOWER_MULTIPLIER : 1),
+            mega ? MEGA_FOLLOWER_LIMIT : 5000,
           ),
   };
 }

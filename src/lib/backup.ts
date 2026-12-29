@@ -97,6 +97,7 @@ const manifestSchema = z.object({
     z.literal(8),
     z.literal(9),
     z.literal(10),
+    z.literal(11),
   ]),
   exportedAt: z.number(),
   scope: z.enum(['all', 'account']),
@@ -421,7 +422,7 @@ export async function exportBackup(accountId?: string) {
   zip.file(
     'manifest.json',
     JSON.stringify({
-      schemaVersion: 10,
+      schemaVersion: 11,
       exportedAt: Date.now(),
       scope: accountId ? 'account' : 'all',
       accountId,
@@ -525,9 +526,7 @@ export async function importBackup(
     for (const post of data.posts as unknown as Post[])
       if (!post.sim.actualMode || !post.sim.configVersion)
         throw new Error('投稿のシミュレーション状態がありません。');
-  for (const post of data.posts as unknown as Post[])
-    if (!post.sim.strategy || post.sim.strategy === 'preset')
-      rebalanceMegaSimulation(post.sim, Date.now());
+  for (const post of data.posts as unknown as Post[]) rebalanceMegaSimulation(post.sim, Date.now());
   validateReferences(data);
   for (const media of data.media) {
     const entry = zip.file(`media/${media.id}`);
