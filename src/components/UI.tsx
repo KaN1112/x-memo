@@ -636,7 +636,10 @@ export function PostCard({
         ['counts', 'エンゲージメントを編集'],
         ['sim', '自動エンゲージメント設定'],
         ['datetime', '投稿日時を編集'],
-        ['pin', 'プロフィールに固定'],
+        [
+          'pin',
+          account?.pinnedPostId === post.id ? 'プロフィールの固定を解除' : 'プロフィールに固定',
+        ],
         ['duplicate', '投稿を複製'],
         ['archive', 'アーカイブ'],
         ['reminder', 'リマインダー'],
@@ -722,6 +725,9 @@ export function PostCard({
                     <button
                       key={action}
                       className={`menu-item ${action === 'delete' ? 'danger' : ''}`}
+                      aria-pressed={
+                        action === 'pin' ? account?.pinnedPostId === post.id : undefined
+                      }
                       onClick={() => {
                         setOpen(false);
                         onAction(action, post);

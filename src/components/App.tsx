@@ -437,12 +437,16 @@ export default function App() {
       return;
     }
     if (action === 'pin') {
-      if (active) {
-        await db.accounts.update(active.id, {
-          pinnedPostId: active.pinnedPostId === post.id ? undefined : post.id,
-        });
-        alert('固定を更新しました');
-      }
+      if (active?.id !== post.accountId) return;
+      const wasPinned = await db.transaction('rw', db.accounts, async () => {
+        const account = await db.accounts.get(post.accountId);
+        if (!account) return undefined;
+        const pinned = account.pinnedPostId === post.id;
+        await db.accounts.update(account.id, { pinnedPostId: pinned ? undefined : post.id });
+        return pinned;
+      });
+      if (wasPinned !== undefined)
+        alert(wasPinned ? 'プロフィールの固定を解除しました' : 'プロフィールに固定しました');
       return;
     }
     if (action === 'archive') {

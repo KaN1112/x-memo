@@ -99,6 +99,15 @@ test('profile, counts, bookmark, search and theme', async ({ page }) => {
   await page.getByRole('button', { name: 'プロフィールに固定' }).click();
   await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
   await expect(page.getByText('固定済み')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.getByText('固定済み')).toBeVisible();
+  await page.getByRole('article').getByRole('button', { name: '投稿メニュー' }).click();
+  await page.getByRole('button', { name: 'プロフィールの固定を解除' }).click();
+  await expect(page.getByText('固定済み')).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.getByText('固定済み')).toHaveCount(0);
   await page.getByRole('button', { name: 'ホーム', exact: true }).click();
   await page.getByRole('article').getByRole('button', { name: 'ブックマーク' }).click();
   await page
