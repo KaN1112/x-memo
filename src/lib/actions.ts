@@ -407,6 +407,7 @@ export async function deleteAccount(accountId: string) {
       await db.accounts.toCollection().modify((other) => {
         other.mutedIds = other.mutedIds.filter((id) => id !== accountId);
         other.blockedIds = other.blockedIds.filter((id) => id !== accountId);
+        if (other.affiliationAccountId === accountId) other.affiliationAccountId = undefined;
       });
       await db.media.where('ownerId').equals(accountId).delete();
       for (const table of [

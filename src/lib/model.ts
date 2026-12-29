@@ -142,6 +142,8 @@ export interface Account {
   avatarMediaId?: string;
   headerMediaId?: string;
   badge: Badge;
+  /** Another local account representing a simulated affiliation. */
+  affiliationAccountId?: string;
   avatarShape: 'round' | 'square';
   avatarRadius: number;
   followingBase?: number;

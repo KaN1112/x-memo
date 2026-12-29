@@ -42,12 +42,13 @@ import {
 import { runSimulationTick } from '@/lib/simulation';
 import { displayedCounts } from '@/lib/counts';
 import { displayedFollowerCount } from '@/lib/follower-rules';
+import { setAffiliation } from '@/lib/affiliations';
 import { type Account, type Notification, type Post, id, now, zeroCounts } from '@/lib/model';
 import { useUI } from '@/lib/store';
 import { tr, useT } from '@/lib/i18n';
 import {
   Avatar,
-  BadgeMark,
+  IdentityMarks,
   Composer,
   Dialog,
   PostCard,
@@ -150,6 +151,20 @@ export default function App() {
     [searchTab, setSearchTab] = useState('話題'),
     [notifTab, setNotifTab] = useState('すべて'),
     [profileTab, setProfileTab] = useState('ポスト');
+  useEffect(() => {
+    const open = (event: Event) => {
+      const accountId = (event as CustomEvent<string>).detail;
+      if (!accountId) return;
+      setProfileId(accountId);
+      setProfileTab('ポスト');
+      setPage('profile');
+      setDrawer(false);
+      setSwitcher(false);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('xmemo:profile', open);
+    return () => window.removeEventListener('xmemo:profile', open);
+  }, []);
   const posts =
     useLiveQuery(() => db.posts.orderBy('createdAt').reverse().limit(limit).toArray(), [limit]) ??
     EMPTY;
@@ -710,7 +725,7 @@ export default function App() {
                 <span className="switcher-label">
                   <strong>
                     {a.name}
-                    <BadgeMark account={a} />
+                    <IdentityMarks account={a} />
                   </strong>
                   <small className="muted">@{a.handle}</small>
                   {notifications.some((n) => n.accountId === a.id && !n.read) && (
@@ -797,7 +812,7 @@ export default function App() {
             {page === 'profile' ? (
               <span>
                 {currentProfile?.name}
-                <BadgeMark account={currentProfile} />
+                <IdentityMarks account={currentProfile} size={18} onProfile={profile} />
                 <small className="muted header-subtitle">
                   {formatExactCount(
                     (currentProfile?.postsBase ?? 0) + profilePostCount,
@@ -1057,7 +1072,7 @@ export default function App() {
                           {actor?.name ??
                             (n.type === 'reminder' ? t('リマインダー') : t('削除されたアカウント'))}
                         </strong>
-                        <BadgeMark account={actor} />
+                        <IdentityMarks account={actor} onProfile={profile} />
                         {actor && <span className="muted">@{actor.handle}</span>}
                       </button>
                       <div>
@@ -1224,6 +1239,7 @@ export default function App() {
             setTab={setProfileTab}
             renderPost={renderPost}
             onProfile={profile}
+            alert={alert}
             edit={() => setModal({ type: 'editProfile' })}
             onFollow={async () => {
               if (active) await toggleFollow(active.id, currentProfile.id);
@@ -1276,7 +1292,7 @@ export default function App() {
                           <Avatar account={account} size={36} />
                           <span>
                             <strong>{account.name}</strong>
-                            <BadgeMark account={account} />
+                            <IdentityMarks account={account} onProfile={profile} />
                             <small className="muted">@{account.handle}</small>
                           </span>
                         </button>
@@ -1437,7 +1453,7 @@ export default function App() {
               </div>
               <strong>
                 {active?.name}
-                <BadgeMark account={active} />
+                <IdentityMarks account={active} onProfile={profile} />
               </strong>
               <span className="muted">@{active?.handle}</span>
               <div className="drawer-counts">
@@ -1484,7 +1500,7 @@ export default function App() {
                     <span className="switcher-label">
                       <strong>
                         {a.name}
-                        <BadgeMark account={a} />
+                        <IdentityMarks account={a} onProfile={profile} />
                       </strong>
                       <small className="muted">@{a.handle}</small>
                       {notifications.some((n) => n.accountId === a.id && !n.read) && (
@@ -1730,7 +1746,7 @@ function AccountRow({
       >
         <strong>
           {account.name}
-          <BadgeMark account={account} />
+          <IdentityMarks account={account} />
         </strong>
         <span className="muted" style={{ display: 'block' }}>
           @{account.handle}
@@ -1792,6 +1808,7 @@ function ProfileView({
   setTab,
   renderPost,
   onProfile,
+  alert,
   edit,
   onFollow,
 }: {
@@ -1806,12 +1823,16 @@ function ProfileView({
   setTab: (v: string) => void;
   renderPost: (p: Post, repostedBy?: Account, entryKey?: string) => React.ReactNode;
   onProfile: (id: string) => void;
+  alert: (message: string) => void;
   edit: () => void;
   onFollow: () => void;
 }) {
   const t = useT();
   const language = useUI((state) => state.prefs.language);
   const [followList, setFollowList] = useState<'following' | 'followers' | ''>('');
+  const [memberList, setMemberList] = useState(false);
+  const [memberQuery, setMemberQuery] = useState('');
+  const members = accounts.filter((candidate) => candidate.affiliationAccountId === account.id);
   const [headerUrl, setHeaderUrl] = useState('');
   const [viewer, setViewer] = useState<'header' | 'avatar' | ''>('');
   const media = useLiveQuery(
@@ -1885,8 +1906,8 @@ function ProfileView({
           </button>
         </div>
         <h2 className="profile-name">
-          {account.name}
-          <BadgeMark account={account} />
+          <span className="profile-name-text">{account.name}</span>
+          <IdentityMarks account={account} size={21} onProfile={onProfile} />
         </h2>
         <div className="muted">@{account.handle}</div>
         {account.bio && (
@@ -1954,6 +1975,11 @@ function ProfileView({
             {t('フォロワー')}
           </button>
         </div>
+        {(members.length > 0 || own) && (
+          <button className="profile-member-link" onClick={() => setMemberList(true)}>
+            {t('所属メンバー')} · {formatExactCount(members.length, language)}
+          </button>
+        )}
       </div>
       {!own && active && (
         <div style={{ display: 'flex', gap: 8, padding: '0 16px 12px' }}>
@@ -2034,14 +2060,114 @@ function ProfileView({
               );
               return person ? (
                 <div className="setting-row" key={person.id}>
-                  <Avatar account={person} />
-                  <span style={{ flex: 1 }}>
-                    {person.name} <span className="muted">@{person.handle}</span>
-                  </span>
-                  <BadgeMark account={person} />
+                  <Avatar account={person} onClick={() => onProfile(person.id)} />
+                  <button className="affiliation-person" onClick={() => onProfile(person.id)}>
+                    <strong>{person.name}</strong>
+                    <IdentityMarks account={person} onProfile={onProfile} />
+                    <span className="muted">@{person.handle}</span>
+                  </button>
                 </div>
               ) : null;
             })}
+        </Dialog>
+      )}
+      {memberList && (
+        <Dialog title={t('所属メンバー')} onClose={() => setMemberList(false)}>
+          <p className="help">
+            {t('Xmemo内だけの所属シミュレーションです。実際の所属や認証を証明しません。')}
+          </p>
+          {members.length === 0 && <p className="help">{t('所属メンバーはいません')}</p>}
+          {members.map((member) => (
+            <div className="setting-row" key={member.id}>
+              <Avatar
+                account={member}
+                onClick={() => {
+                  setMemberList(false);
+                  onProfile(member.id);
+                }}
+              />
+              <button
+                className="affiliation-person"
+                onClick={() => {
+                  setMemberList(false);
+                  onProfile(member.id);
+                }}
+              >
+                <strong>{member.name}</strong>
+                <IdentityMarks
+                  account={member}
+                  onProfile={(id) => {
+                    setMemberList(false);
+                    onProfile(id);
+                  }}
+                />
+                <span className="muted">@{member.handle}</span>
+                {member.bio && <small>{member.bio}</small>}
+              </button>
+              {own && (
+                <button
+                  className="outline"
+                  onClick={async () => {
+                    try {
+                      await setAffiliation(member.id);
+                    } catch (error) {
+                      alert(String(error));
+                    }
+                  }}
+                >
+                  {t('所属解除')}
+                </button>
+              )}
+            </div>
+          ))}
+          {own && (
+            <div className="field">
+              <label htmlFor="member-search">{t('メンバーを追加')}</label>
+              <input
+                id="member-search"
+                type="search"
+                value={memberQuery}
+                onChange={(event) => setMemberQuery(event.target.value)}
+                placeholder={t('アカウントを検索')}
+              />
+              <div className="affiliation-options">
+                {accounts
+                  .filter(
+                    (candidate) =>
+                      candidate.id !== account.id &&
+                      candidate.affiliationAccountId !== account.id &&
+                      `${candidate.name} ${candidate.handle}`
+                        .toLowerCase()
+                        .includes(memberQuery.toLowerCase()),
+                  )
+                  .sort((a, b) => Number(b.badge === 'gold') - Number(a.badge === 'gold'))
+                  .slice(0, 30)
+                  .map((candidate) => (
+                    <button
+                      className="menu-item"
+                      key={candidate.id}
+                      onClick={async () => {
+                        try {
+                          await setAffiliation(candidate.id, account.id);
+                          setMemberQuery('');
+                        } catch (error) {
+                          alert(String(error));
+                        }
+                      }}
+                    >
+                      <Avatar account={candidate} size={32} />
+                      <span className="affiliation-option-label">
+                        <strong>
+                          {candidate.name}{' '}
+                          <IdentityMarks account={candidate} onProfile={onProfile} />
+                        </strong>
+                        <small className="muted">@{candidate.handle}</small>
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
         </Dialog>
       )}
       {viewer && (viewer === 'header' ? account.headerMediaId : account.avatarMediaId) && (

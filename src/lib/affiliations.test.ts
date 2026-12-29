@@ -1,0 +1,99 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, expect, it } from 'vitest';
+import JSZip from 'jszip';
+import { createAccount, deleteAccount } from './actions';
+import { setAffiliation, validateAffiliations } from './affiliations';
+import { exportBackup, importBackup } from './backup';
+import { db } from './db';
+
+beforeEach(async () => {
+  for (const table of db.tables) await table.clear();
+});
+
+it('sets, changes and removes an affiliation independently of the verification badge', async () => {
+  const organization = await createAccount({ name: 'Organization', handle: 'organization' });
+  const alternate = await createAccount({ name: 'Alternate', handle: 'alternate' });
+  const member = await createAccount({ name: 'Member', handle: 'member' });
+  await db.accounts.update(member.id, { badge: 'blue' });
+  await setAffiliation(member.id, organization.id);
+  expect((await db.accounts.get(member.id))?.affiliationAccountId).toBe(organization.id);
+  expect((await db.accounts.get(member.id))?.badge).toBe('blue');
+  await db.accounts.update(organization.id, { name: 'Renamed', handle: 'renamed' });
+  const linked = await db.accounts.get((await db.accounts.get(member.id))!.affiliationAccountId!);
+  expect(linked?.name).toBe('Renamed');
+  expect(linked?.handle).toBe('renamed');
+  await setAffiliation(member.id, alternate.id);
+  expect((await db.accounts.get(member.id))?.affiliationAccountId).toBe(alternate.id);
+  await setAffiliation(member.id);
+  expect((await db.accounts.get(member.id))?.affiliationAccountId).toBeUndefined();
+});
+
+it('rejects self affiliation, missing targets and cycles', async () => {
+  const first = await createAccount({ name: 'First', handle: 'first' });
+  const second = await createAccount({ name: 'Second', handle: 'second' });
+  const third = await createAccount({ name: 'Third', handle: 'third' });
+  await expect(setAffiliation(first.id, first.id)).rejects.toThrow();
+  await expect(setAffiliation(first.id, 'missing')).rejects.toThrow();
+  await setAffiliation(first.id, second.id);
+  await setAffiliation(second.id, third.id);
+  await expect(setAffiliation(third.id, first.id)).rejects.toThrow();
+  expect((await db.accounts.get(third.id))?.affiliationAccountId).toBeUndefined();
+  expect(() =>
+    validateAffiliations([
+      { id: 'a', affiliationAccountId: 'b' },
+      { id: 'b', affiliationAccountId: 'a' },
+    ]),
+  ).toThrow();
+});
+
+it('clears member references when their organization is deleted', async () => {
+  const organization = await createAccount({ name: 'Organization', handle: 'organization' });
+  const member = await createAccount({ name: 'Member', handle: 'member' });
+  await setAffiliation(member.id, organization.id);
+  await deleteAccount(organization.id);
+  expect((await db.accounts.get(member.id))?.affiliationAccountId).toBeUndefined();
+});
+
+it('round trips full backup, remaps merged IDs, and excludes external affiliations from account backup', async () => {
+  const organization = await createAccount({ name: 'Organization', handle: 'organization' });
+  const member = await createAccount({ name: 'Member', handle: 'member' });
+  await setAffiliation(member.id, organization.id);
+  const backup = await exportBackup();
+  const zip = await JSZip.loadAsync(backup);
+  expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(10);
+  await importBackup(new File([backup], 'full.zip'), 'replace');
+  expect((await db.accounts.get(member.id))?.affiliationAccountId).toBe(organization.id);
+  await importBackup(new File([backup], 'full.zip'), 'merge');
+  const mergedOrganization = await db.accounts.where('handle').equals('organization_1').first();
+  const mergedMember = await db.accounts.where('handle').equals('member_1').first();
+  expect(mergedMember?.affiliationAccountId).toBe(mergedOrganization?.id);
+  const scoped = await exportBackup(member.id);
+  const scopedZip = await JSZip.loadAsync(scoped);
+  const data = JSON.parse(await scopedZip.file('data.json')!.async('string'));
+  expect(data.accounts[0].affiliationAccountId).toBeUndefined();
+  await importBackup(new File([scoped], 'member.zip'), 'merge');
+  expect(
+    (await db.accounts.where('handle').equals('member_2').first())?.affiliationAccountId,
+  ).toBeUndefined();
+});
+
+it('rejects circular imports without replacing saved accounts and accepts older backups', async () => {
+  const first = await createAccount({ name: 'First', handle: 'first' });
+  const second = await createAccount({ name: 'Second', handle: 'second' });
+  const zip = await JSZip.loadAsync(await exportBackup());
+  const data = JSON.parse(await zip.file('data.json')!.async('string'));
+  data.accounts[0].affiliationAccountId = second.id;
+  data.accounts[1].affiliationAccountId = first.id;
+  zip.file('data.json', JSON.stringify(data));
+  await expect(
+    importBackup(new File([await zip.generateAsync({ type: 'blob' })], 'bad.zip'), 'replace'),
+  ).rejects.toThrow();
+  expect(await db.accounts.count()).toBe(2);
+  for (const account of data.accounts) delete account.affiliationAccountId;
+  zip.file('data.json', JSON.stringify(data));
+  const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
+  manifest.schemaVersion = 9;
+  zip.file('manifest.json', JSON.stringify(manifest));
+  await importBackup(new File([await zip.generateAsync({ type: 'blob' })], 'old.zip'), 'replace');
+  expect((await db.accounts.get(first.id))?.affiliationAccountId).toBeUndefined();
+});

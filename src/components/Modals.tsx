@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Camera, Trash2 } from 'lucide-react';
+import { Camera, Check, Trash2 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import {
   createAccount,
@@ -19,6 +19,7 @@ import { formatExactCount } from '@/lib/actions';
 import { useUI } from '@/lib/store';
 import { resolveMentionIds } from '@/lib/mentions';
 import { displayedFollowerCount, rebaseFollowerCount } from '@/lib/follower-rules';
+import { validateAffiliationChange } from '@/lib/affiliations';
 import { engagementScore } from '@/lib/follower-simulation';
 import {
   displayedCounts,
@@ -41,7 +42,7 @@ import {
   now,
   zeroCounts,
 } from '@/lib/model';
-import { Avatar, BadgeMark, Composer, MentionInput } from './UI';
+import { Avatar, BadgeMark, Composer, IdentityMarks, MentionInput } from './UI';
 import { SimRulesEditor } from './SimRulesEditor';
 const metricLabels: Record<Metric, string> = {
   likes: 'いいね',
@@ -140,7 +141,12 @@ export function ModalContent({
                   rebaseFollowerCount(latest, changes.followersBase!, localCount),
                 );
               }
-              await db.accounts.update(active.id, changes);
+              validateAffiliationChange(
+                await db.accounts.toArray(),
+                active.id,
+                changes.affiliationAccountId,
+              );
+              await db.accounts.put({ ...latest, ...changes });
             });
             close();
             alert(t('保存しました'));
@@ -337,6 +343,8 @@ function ProfileForm({
         .slice(0, 16),
     ),
     [badge, setBadge] = useState(account.badge),
+    [affiliationAccountId, setAffiliationAccountId] = useState(account.affiliationAccountId ?? ''),
+    [affiliationQuery, setAffiliationQuery] = useState(''),
     [shape, setShape] = useState(account.avatarShape),
     [radius, setRadius] = useState(account.avatarRadius),
     [followingBase, setFollowingBase] = useState(account.followingBase ?? 0),
@@ -351,6 +359,17 @@ function ProfileForm({
     [headerRemoved, setHeaderRemoved] = useState(false),
     [avatar, setAvatar] = useState<File>(),
     [header, setHeader] = useState<File>();
+  const accounts = useLiveQuery(() => db.accounts.toArray(), []) ?? [];
+  const affiliationCandidates = accounts
+    .filter(
+      (candidate) =>
+        candidate.id !== account.id &&
+        `${candidate.name} ${candidate.handle}`
+          .toLowerCase()
+          .includes(affiliationQuery.toLowerCase()),
+    )
+    .sort((a, b) => Number(b.badge === 'gold') - Number(a.badge === 'gold'))
+    .slice(0, 30);
   const localFollows = useLiveQuery(
     () => db.follows.where('followingId').equals(account.id).count(),
     [account.id],
@@ -388,6 +407,7 @@ function ProfileForm({
           birthday,
           createdAt: joined,
           badge,
+          affiliationAccountId: affiliationAccountId || undefined,
           avatarShape: shape,
           avatarRadius: radius,
           followingBase,
@@ -615,6 +635,55 @@ function ProfileForm({
         <small className="help">
           {t('自分用の表示です。実際の本人確認や企業認証ではありません。')}
         </small>
+      </div>
+      <div className="field">
+        <label htmlFor="profile-affiliation-search">{t('所属バッジ')}</label>
+        <p className="help">
+          {t('Xmemo内だけの所属シミュレーションです。実際の所属や認証を証明しません。')}
+        </p>
+        <div className="affiliation-preview">
+          <strong>{name || account.name}</strong>
+          <IdentityMarks
+            account={{ ...account, badge, affiliationAccountId: affiliationAccountId || undefined }}
+            size={20}
+          />
+          <span className="muted">@{handle}</span>
+        </div>
+        <input
+          id="profile-affiliation-search"
+          type="search"
+          value={affiliationQuery}
+          onChange={(event) => setAffiliationQuery(event.target.value)}
+          placeholder={t('所属先を検索')}
+        />
+        <div className="affiliation-options">
+          <button
+            type="button"
+            className="menu-item"
+            aria-pressed={!affiliationAccountId}
+            onClick={() => setAffiliationAccountId('')}
+          >
+            {t('所属なし')} {!affiliationAccountId && <Check size={16} />}
+          </button>
+          {affiliationCandidates.map((candidate) => (
+            <button
+              type="button"
+              className="menu-item"
+              key={candidate.id}
+              aria-pressed={affiliationAccountId === candidate.id}
+              onClick={() => setAffiliationAccountId(candidate.id)}
+            >
+              <Avatar account={candidate} size={32} />
+              <span className="affiliation-option-label">
+                <strong>
+                  {candidate.name} <BadgeMark account={candidate} />
+                </strong>
+                <small className="muted">@{candidate.handle}</small>
+              </span>
+              {affiliationAccountId === candidate.id && <Check size={16} />}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="field">
         <label htmlFor="profile-shape">{t('アイコン形状')}</label>

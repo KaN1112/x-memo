@@ -6,6 +6,7 @@ import { makeRules, rebalanceMegaSimulation, upgradeLegacySimulation } from './s
 import { SIM_MODES, parseMode } from './modes';
 import { createFollowerState } from './follower-rules';
 import { validateAudienceTuning } from './audience-simulation';
+import { validateAffiliations } from './affiliations';
 const tableNames = [
   'accounts',
   'posts',
@@ -95,6 +96,7 @@ const manifestSchema = z.object({
     z.literal(7),
     z.literal(8),
     z.literal(9),
+    z.literal(10),
   ]),
   exportedAt: z.number(),
   scope: z.enum(['all', 'account']),
@@ -149,6 +151,7 @@ const accountSchema = z
     handle: z.string().regex(/^[a-z0-9_]{1,20}$/),
     name: z.string(),
     badge: z.enum(['none', 'blue', 'gold', 'gray']),
+    affiliationAccountId: z.string().optional(),
     avatarShape: z.enum(['round', 'square']),
     avatarRadius: z.number().min(0).max(100),
     simMode: prefsSchema.shape.simMode.optional(),
@@ -240,6 +243,7 @@ const references: Record<string, Record<string, string>> = {
     headerMediaId: 'media',
     mutedIds: 'accounts',
     blockedIds: 'accounts',
+    affiliationAccountId: 'accounts',
   },
   posts: {
     accountId: 'accounts',
@@ -314,6 +318,7 @@ function validateReferences(data: Record<string, Record<string, unknown>[]>) {
       if (postOwners.get(postId) !== account.id)
         throw new Error('フォロワー状態の投稿参照が無効です。');
   }
+  validateAffiliations(data.accounts as unknown as Account[]);
   for (const event of data.followerEvents)
     if (event.postId && postOwners.get(String(event.postId)) !== event.accountId)
       throw new Error('フォロワー履歴の投稿参照が無効です。');
@@ -357,6 +362,7 @@ export async function exportBackup(accountId?: string) {
             ...r,
             mutedIds: [],
             blockedIds: [],
+            affiliationAccountId: undefined,
           }));
       else if (name === 'posts')
         selected = records
@@ -412,7 +418,7 @@ export async function exportBackup(accountId?: string) {
   zip.file(
     'manifest.json',
     JSON.stringify({
-      schemaVersion: 9,
+      schemaVersion: 10,
       exportedAt: Date.now(),
       scope: accountId ? 'account' : 'all',
       accountId,
@@ -550,6 +556,7 @@ export async function importBackup(
       'pinnedPostId',
       'avatarMediaId',
       'headerMediaId',
+      'affiliationAccountId',
     ];
     for (const name of tableNames)
       for (const record of data[name]) {

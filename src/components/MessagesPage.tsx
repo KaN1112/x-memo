@@ -17,7 +17,7 @@ import { db } from '@/lib/db';
 import { type Account, type ConversationMember, id, now } from '@/lib/model';
 import { useT } from '@/lib/i18n';
 import { resolveMentionIds } from '@/lib/mentions';
-import { Avatar, Dialog, MediaGrid, MentionInput, RichText } from './UI';
+import { Avatar, Dialog, IdentityMarks, MediaGrid, MentionInput, RichText } from './UI';
 const EMPTY_MEMBERS: ConversationMember[] = [];
 export function MessagesPage({
   active,
@@ -105,6 +105,14 @@ export function MessagesPage({
         .join(', ')
     );
   };
+  const counterpart = (conversationId: string) => {
+    const others = allMembers.filter(
+      (member) => member.conversationId === conversationId && member.accountId !== active.id,
+    );
+    return others.length === 1
+      ? accounts.find((account) => account.id === others[0].accountId)
+      : undefined;
+  };
   return (
     <>
       <div className="dm-layout">
@@ -159,7 +167,10 @@ export function MessagesPage({
                   size={45}
                 />
                 <span style={{ flex: 1, minWidth: 0 }}>
-                  <strong>{title(c.id)}</strong>
+                  <strong>
+                    {title(c.id)}{' '}
+                    <IdentityMarks account={counterpart(c.id)} onProfile={onProfile} />
+                  </strong>
                   <span
                     className="muted"
                     style={{
@@ -211,7 +222,10 @@ export function MessagesPage({
                 >
                   <ArrowLeft />
                 </button>
-                <strong style={{ flex: 1 }}>{title(current.id)}</strong>
+                <strong style={{ flex: 1 }}>
+                  {title(current.id)}{' '}
+                  <IdentityMarks account={counterpart(current.id)} onProfile={onProfile} />
+                </strong>
                 <button
                   className="outline"
                   onClick={() =>
@@ -248,6 +262,10 @@ export function MessagesPage({
                     <small style={{ display: 'block', opacity: 0.7 }}>
                       {accounts.find((a) => a.id === message.senderId)?.name ??
                         t('削除されたアカウント')}
+                      <IdentityMarks
+                        account={accounts.find((a) => a.id === message.senderId)}
+                        onProfile={onProfile}
+                      />
                     </small>
                     {message.replyToId && (
                       <small style={{ display: 'block', opacity: 0.7 }}>{t('返信')}</small>
@@ -417,7 +435,9 @@ export function MessagesPage({
                     }
                   />
                   <Avatar account={a} size={30} />
-                  {a.name}
+                  <span>
+                    {a.name} <IdentityMarks account={a} onProfile={onProfile} />
+                  </span>
                 </label>
               ))}
           </div>

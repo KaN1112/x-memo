@@ -167,7 +167,7 @@ describe('automatic follower simulation', () => {
       },
     ]);
     const zip = await JSZip.loadAsync(await exportBackup());
-    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(9);
+    expect(JSON.parse(await zip.file('manifest.json')!.async('string')).schemaVersion).toBe(10);
     await importBackup(
       new File([await exportBackup()], 'followers.zip', { type: 'application/zip' }),
       'replace',

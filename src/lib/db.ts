@@ -218,6 +218,9 @@ export class XmemoDB extends Dexie {
             if (post.sim) rebalanceMegaSimulation(post.sim, time);
           });
       });
+    this.version(10).stores({
+      accounts: 'id, &handle, createdAt, affiliationAccountId',
+    });
   }
 }
 export const db = new XmemoDB();

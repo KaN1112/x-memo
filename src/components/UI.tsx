@@ -118,6 +118,81 @@ export function BadgeMark({ account }: { account?: Account }) {
     </span>
   );
 }
+export function AffiliationBadge({
+  account,
+  size = 16,
+  onProfile,
+}: {
+  account?: Account;
+  size?: number;
+  onProfile?: (id: string) => void;
+}) {
+  const t = useT();
+  const targetId = account?.affiliationAccountId;
+  const organization = useLiveQuery(
+    () => (targetId ? db.accounts.get(targetId) : undefined),
+    [targetId],
+  );
+  const media = useLiveQuery(
+    () => (organization?.avatarMediaId ? db.media.get(organization.avatarMediaId) : undefined),
+    [organization?.avatarMediaId],
+  );
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    if (!media) {
+      setSrc('');
+      return;
+    }
+    const url = URL.createObjectURL(media.blob);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [media]);
+  if (!organization || !targetId) return null;
+  const open = () => {
+    if (onProfile) onProfile(targetId);
+    else window.dispatchEvent(new CustomEvent('xmemo:profile', { detail: targetId }));
+  };
+  return (
+    <span
+      className="affiliation-badge"
+      role="link"
+      tabIndex={0}
+      title={`${organization.name} · ${t('Xmemo内の所属シミュレーション')}`}
+      aria-label={`${organization.name} ${t('のプロフィールを開く')}`}
+      style={{ width: size, height: size }}
+      onClick={(event) => {
+        event.stopPropagation();
+        open();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          open();
+        }
+      }}
+    >
+      {src ? <img src={src} alt="" /> : <span aria-hidden="true">{organization.name[0]}</span>}
+    </span>
+  );
+}
+export function IdentityMarks({
+  account,
+  size,
+  onProfile,
+}: {
+  account?: Account;
+  size?: number;
+  onProfile?: (id: string) => void;
+}) {
+  if (!account || (account.badge === 'none' && !account.affiliationAccountId)) return null;
+  return (
+    <span className="identity-marks">
+      <BadgeMark account={account} />
+      <AffiliationBadge account={account} size={size} onProfile={onProfile} />
+    </span>
+  );
+}
 function OneMedia({ mediaId, onOpen }: { mediaId: string; onOpen: () => void }) {
   const media = useLiveQuery(() => db.media.get(mediaId), [mediaId]);
   const [url, setUrl] = useState('');
@@ -206,7 +281,7 @@ export function QuoteCard({
           }}
         >
           <strong>{author?.name ?? t('削除されたアカウント')}</strong>
-          <BadgeMark account={author} />
+          <IdentityMarks account={author} onProfile={onProfile} />
         </button>
         <span className="muted">
           @{author?.handle ?? 'deleted'} · {new Date(quoted.createdAt).toLocaleDateString()}
@@ -469,7 +544,7 @@ export function MentionInput({
               <span>
                 <strong>
                   {account.name}
-                  <BadgeMark account={account} />
+                  <IdentityMarks account={account} />
                 </strong>
                 <small>@{account.handle}</small>
               </span>
@@ -693,7 +768,7 @@ export function PostCard({
             >
               {account?.name ?? t('削除されたアカウント')}
             </button>
-            <BadgeMark account={account} />
+            <IdentityMarks account={account} onProfile={onProfile} />
             <span
               className="muted"
               style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
@@ -891,7 +966,7 @@ export function PostDetail({
         <button className="detail-author-name" onClick={() => onProfile(post.accountId)}>
           <strong>
             {account?.name ?? t('削除されたアカウント')}
-            <BadgeMark account={account} />
+            <IdentityMarks account={account} onProfile={onProfile} />
           </strong>
           <span className="muted">@{account?.handle ?? 'deleted'}</span>
         </button>
