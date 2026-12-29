@@ -1,6 +1,19 @@
 import { db } from './db';
 import type { Account } from './model';
 
+/** Membership and an organization's own badge are deliberately separate. */
+export function organizationBadgeTargetId(
+  account?: Pick<Account, 'id' | 'affiliationAccountId' | 'showOwnOrganizationBadge'>,
+) {
+  return account?.showOwnOrganizationBadge ? account.id : account?.affiliationAccountId;
+}
+
+export function organizationBadgeMediaId(
+  organization?: Pick<Account, 'organizationBadgeMediaId' | 'avatarMediaId'>,
+) {
+  return organization?.organizationBadgeMediaId ?? organization?.avatarMediaId;
+}
+
 /** Validate the whole graph, including references that an import may introduce. */
 export function validateAffiliations(accounts: Pick<Account, 'id' | 'affiliationAccountId'>[]) {
   const byId = new Map(accounts.map((account) => [account.id, account]));

@@ -344,6 +344,13 @@ function ProfileForm({
     ),
     [badge, setBadge] = useState(account.badge),
     [affiliationAccountId, setAffiliationAccountId] = useState(account.affiliationAccountId ?? ''),
+    [showOwnOrganizationBadge, setShowOwnOrganizationBadge] = useState(
+      account.showOwnOrganizationBadge ?? false,
+    ),
+    [organizationBadgeSource, setOrganizationBadgeSource] = useState<'avatar' | 'dedicated'>(
+      account.organizationBadgeMediaId ? 'dedicated' : 'avatar',
+    ),
+    [organizationBadgeFile, setOrganizationBadgeFile] = useState<File>(),
     [affiliationQuery, setAffiliationQuery] = useState(''),
     [shape, setShape] = useState(account.avatarShape),
     [radius, setRadius] = useState(account.avatarRadius),
@@ -380,6 +387,12 @@ function ProfileForm({
   }, [account, localFollows, followersEdited]);
   const avatarUrl = useProfilePreview(avatarRemoved ? undefined : account.avatarMediaId, avatar);
   const headerUrl = useProfilePreview(headerRemoved ? undefined : account.headerMediaId, header);
+  const dedicatedBadgeUrl = useProfilePreview(
+    organizationBadgeSource === 'dedicated' ? account.organizationBadgeMediaId : undefined,
+    organizationBadgeSource === 'dedicated' ? organizationBadgeFile : undefined,
+  );
+  const ownBadgePreview =
+    organizationBadgeSource === 'dedicated' ? dedicatedBadgeUrl || avatarUrl : avatarUrl;
   return (
     <form
       id="profile-form"
@@ -408,6 +421,9 @@ function ProfileForm({
           createdAt: joined,
           badge,
           affiliationAccountId: affiliationAccountId || undefined,
+          showOwnOrganizationBadge,
+          organizationBadgeMediaId:
+            organizationBadgeSource === 'dedicated' ? account.organizationBadgeMediaId : undefined,
           avatarShape: shape,
           avatarRadius: radius,
           followingBase,
@@ -423,6 +439,11 @@ function ProfileForm({
         if (headerRemoved) changes.headerMediaId = undefined;
         if (avatar) changes.avatarMediaId = await saveMedia(avatar, account.id);
         if (header) changes.headerMediaId = await saveMedia(header, account.id);
+        if (organizationBadgeSource === 'dedicated' && organizationBadgeFile) {
+          if (!organizationBadgeFile.type.startsWith('image/'))
+            return alert(t('組織バッジには画像ファイルを選択してください'));
+          changes.organizationBadgeMediaId = await saveMedia(organizationBadgeFile, account.id);
+        }
         onSave(changes, followersEdited);
       }}
     >
@@ -644,8 +665,14 @@ function ProfileForm({
         <div className="affiliation-preview">
           <strong>{name || account.name}</strong>
           <IdentityMarks
-            account={{ ...account, badge, affiliationAccountId: affiliationAccountId || undefined }}
+            account={{
+              ...account,
+              badge,
+              affiliationAccountId: affiliationAccountId || undefined,
+              showOwnOrganizationBadge,
+            }}
             size={20}
+            previewSrc={showOwnOrganizationBadge ? ownBadgePreview : undefined}
           />
           <span className="muted">@{handle}</span>
         </div>
@@ -684,6 +711,61 @@ function ProfileForm({
             </button>
           ))}
         </div>
+      </div>
+      <div className="field organization-badge-settings">
+        <label className="organization-badge-toggle" htmlFor="profile-own-organization-badge">
+          <input
+            id="profile-own-organization-badge"
+            type="checkbox"
+            checked={showOwnOrganizationBadge}
+            onChange={(event) => setShowOwnOrganizationBadge(event.target.checked)}
+          />
+          {t('自分の組織バッジを表示する')}
+        </label>
+        <p className="help">
+          {t('自己表示をOFFにしても、所属メンバーのバッジには組織画像が表示されます。')}
+        </p>
+        <div className="organization-badge-source">
+          <label>
+            <input
+              type="radio"
+              name="organization-badge-source"
+              checked={organizationBadgeSource === 'avatar'}
+              onChange={() => setOrganizationBadgeSource('avatar')}
+            />
+            {t('プロフィール画像をバッジとして使用する')}
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="organization-badge-source"
+              checked={organizationBadgeSource === 'dedicated'}
+              onChange={() => setOrganizationBadgeSource('dedicated')}
+            />
+            {t('専用のバッジ画像をアップロードする')}
+          </label>
+        </div>
+        {organizationBadgeSource === 'dedicated' && (
+          <div className="organization-badge-upload">
+            <label htmlFor="profile-organization-badge-image">{t('組織バッジ画像')}</label>
+            <input
+              id="profile-organization-badge-image"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={(event) => setOrganizationBadgeFile(event.target.files?.[0])}
+            />
+          </div>
+        )}
+        <div
+          className="organization-badge-image-preview"
+          aria-label={t('組織バッジ画像プレビュー')}
+        >
+          {ownBadgePreview ? <img src={ownBadgePreview} alt="" /> : <span>{name[0] || '?'}</span>}
+          <span className="muted">{t('所属元と所属メンバーに同じ画像を表示します')}</span>
+        </div>
+        <p className="help">
+          {t('組織バッジはXmemo内のシミュレーションであり、実際の所属や認証を証明しません。')}
+        </p>
       </div>
       <div className="field">
         <label htmlFor="profile-shape">{t('アイコン形状')}</label>

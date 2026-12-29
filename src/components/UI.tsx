@@ -21,6 +21,7 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { db } from '@/lib/db';
+import { organizationBadgeMediaId, organizationBadgeTargetId } from '@/lib/affiliations';
 import { formatCount, formatExactCount, safeUrl } from '@/lib/actions';
 import { ImageViewer } from './ImageViewer';
 import { displayedCounts } from '@/lib/simulation';
@@ -122,21 +123,21 @@ export function AffiliationBadge({
   account,
   size = 16,
   onProfile,
+  previewSrc,
 }: {
   account?: Account;
   size?: number;
   onProfile?: (id: string) => void;
+  previewSrc?: string;
 }) {
   const t = useT();
-  const targetId = account?.affiliationAccountId;
+  const targetId = organizationBadgeTargetId(account);
   const organization = useLiveQuery(
     () => (targetId ? db.accounts.get(targetId) : undefined),
     [targetId],
   );
-  const media = useLiveQuery(
-    () => (organization?.avatarMediaId ? db.media.get(organization.avatarMediaId) : undefined),
-    [organization?.avatarMediaId],
-  );
+  const mediaId = organizationBadgeMediaId(organization);
+  const media = useLiveQuery(() => (mediaId ? db.media.get(mediaId) : undefined), [mediaId]);
   const [src, setSrc] = useState('');
   useEffect(() => {
     if (!media) {
@@ -172,7 +173,11 @@ export function AffiliationBadge({
         }
       }}
     >
-      {src ? <img src={src} alt="" /> : <span aria-hidden="true">{organization.name[0]}</span>}
+      {(previewSrc === undefined ? src : previewSrc) ? (
+        <img src={previewSrc === undefined ? src : previewSrc} alt="" />
+      ) : (
+        <span aria-hidden="true">{organization.name[0]}</span>
+      )}
     </span>
   );
 }
@@ -180,16 +185,23 @@ export function IdentityMarks({
   account,
   size,
   onProfile,
+  previewSrc,
 }: {
   account?: Account;
   size?: number;
   onProfile?: (id: string) => void;
+  previewSrc?: string;
 }) {
-  if (!account || (account.badge === 'none' && !account.affiliationAccountId)) return null;
+  if (!account || (account.badge === 'none' && !organizationBadgeTargetId(account))) return null;
   return (
     <span className="identity-marks">
       <BadgeMark account={account} />
-      <AffiliationBadge account={account} size={size} onProfile={onProfile} />
+      <AffiliationBadge
+        account={account}
+        size={size}
+        onProfile={onProfile}
+        previewSrc={previewSrc}
+      />
     </span>
   );
 }

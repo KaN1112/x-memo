@@ -144,6 +144,10 @@ export interface Account {
   badge: Badge;
   /** Another local account representing a simulated affiliation. */
   affiliationAccountId?: string;
+  /** Show this account's own organization badge, independently of membership. */
+  showOwnOrganizationBadge?: boolean;
+  /** Optional dedicated image shared by this organization and its members. */
+  organizationBadgeMediaId?: string;
   avatarShape: 'round' | 'square';
   avatarRadius: number;
   followingBase?: number;

@@ -122,3 +122,92 @@ test('affiliation badge follows its organization and exposes member management',
     await page.setViewportSize({ width: 1280, height: 720 });
   }
 });
+
+test('organization can show its own badge while members keep the shared image when it is off', async ({
+  page,
+}) => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  await page.goto('/');
+  await page.getByLabel('表示名').fill('Team');
+  await page.getByLabel('ユーザーID').fill('team');
+  await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  const edit = page.getByRole('dialog', { name: 'プロフィールを編集' });
+  await edit.locator('#profile-avatar').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: png,
+  });
+  await edit.getByLabel('自分の組織バッジを表示する').check();
+  await expect(edit.locator('.affiliation-preview .affiliation-badge')).toBeVisible();
+  await edit.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.profile-name .affiliation-badge img')).toBeVisible();
+
+  await page.locator('.account-switch').click();
+  await page.getByRole('button', { name: 'アカウントを追加' }).click();
+  await page.getByLabel('表示名').fill('Member');
+  await page.getByLabel('ユーザーID').fill('member');
+  await page
+    .getByRole('dialog', { name: 'アカウントを追加' })
+    .getByRole('button', { name: '作成', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  await edit.getByLabel('所属バッジ').fill('Team');
+  await edit.locator('.affiliation-options .menu-item').filter({ hasText: 'Team' }).click();
+  await edit.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.profile-name .affiliation-badge img')).toBeVisible();
+
+  await page.locator('.account-switch').click();
+  await page.locator('.popover .menu-item').filter({ hasText: '@team' }).click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  await edit.getByLabel('専用のバッジ画像をアップロードする').check();
+  const dedicatedPng = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#1f62c1';
+    context.fillRect(0, 0, 1, 1);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await edit.locator('#profile-organization-badge-image').setInputFiles({
+    name: 'badge.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(dedicatedPng, 'base64'),
+  });
+  await expect(edit.locator('.organization-badge-image-preview img')).toBeVisible();
+  await edit.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.profile-name .affiliation-badge img')).toBeVisible();
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  await edit.getByLabel('自分の組織バッジを表示する').uncheck();
+  await edit.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(0);
+  await page.locator('.account-switch').click();
+  await page.locator('.popover .menu-item').filter({ hasText: '@member' }).click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.profile-name .affiliation-badge img')).toBeVisible();
+  await expect
+    .poll(() =>
+      page
+        .locator('.profile-name .affiliation-badge img')
+        .evaluate((image) => (image as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  const badgePixel = await page
+    .locator('.profile-name .affiliation-badge img')
+    .evaluate((image) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      canvas.getContext('2d')!.drawImage(image as HTMLImageElement, 0, 0);
+      return Array.from(canvas.getContext('2d')!.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    });
+  expect(badgePixel).toEqual([31, 98, 193]);
+  await page.reload();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.profile-name .affiliation-badge img')).toBeVisible();
+});

@@ -247,6 +247,18 @@ const english: Record<string, string> = {
   ヘッダー画像: 'Header image',
   '認証マーク（ローカル装飾）': 'Badge (local decoration)',
   所属バッジ: 'Affiliation badge',
+  自分の組織バッジを表示する: 'Show my organization badge',
+  '自己表示をOFFにしても、所属メンバーのバッジには組織画像が表示されます。':
+    'Turning off your own badge does not hide it from affiliated members.',
+  プロフィール画像をバッジとして使用する: 'Use profile image as badge',
+  専用のバッジ画像をアップロードする: 'Upload a dedicated badge image',
+  組織バッジ画像: 'Organization badge image',
+  組織バッジ画像プレビュー: 'Organization badge image preview',
+  所属元と所属メンバーに同じ画像を表示します:
+    'The same image appears for the organization and its members.',
+  '組織バッジはXmemo内のシミュレーションであり、実際の所属や認証を証明しません。':
+    'Organization badges are simulated in Xmemo and do not verify real affiliations or identities.',
+  組織バッジには画像ファイルを選択してください: 'Choose an image file for the organization badge.',
   所属なし: 'No affiliation',
   所属先を検索: 'Search affiliations',
   所属メンバー: 'Affiliated members',

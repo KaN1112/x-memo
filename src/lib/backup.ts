@@ -152,6 +152,8 @@ const accountSchema = z
     name: z.string(),
     badge: z.enum(['none', 'blue', 'gold', 'gray']),
     affiliationAccountId: z.string().optional(),
+    showOwnOrganizationBadge: z.boolean().optional(),
+    organizationBadgeMediaId: z.string().optional(),
     avatarShape: z.enum(['round', 'square']),
     avatarRadius: z.number().min(0).max(100),
     simMode: prefsSchema.shape.simMode.optional(),
@@ -244,6 +246,7 @@ const references: Record<string, Record<string, string>> = {
     mutedIds: 'accounts',
     blockedIds: 'accounts',
     affiliationAccountId: 'accounts',
+    organizationBadgeMediaId: 'media',
   },
   posts: {
     accountId: 'accounts',
@@ -557,6 +560,7 @@ export async function importBackup(
       'avatarMediaId',
       'headerMediaId',
       'affiliationAccountId',
+      'organizationBadgeMediaId',
     ];
     for (const name of tableNames)
       for (const record of data[name]) {

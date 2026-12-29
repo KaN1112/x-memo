@@ -2,7 +2,12 @@ import 'fake-indexeddb/auto';
 import { beforeEach, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { createAccount, deleteAccount } from './actions';
-import { setAffiliation, validateAffiliations } from './affiliations';
+import {
+  organizationBadgeMediaId,
+  organizationBadgeTargetId,
+  setAffiliation,
+  validateAffiliations,
+} from './affiliations';
 import { exportBackup, importBackup } from './backup';
 import { db } from './db';
 
@@ -26,6 +31,67 @@ it('sets, changes and removes an affiliation independently of the verification b
   expect((await db.accounts.get(member.id))?.affiliationAccountId).toBe(alternate.id);
   await setAffiliation(member.id);
   expect((await db.accounts.get(member.id))?.affiliationAccountId).toBeUndefined();
+});
+
+it('keeps an organization own badge independent of its members and uses one shared image', async () => {
+  const organization = await createAccount({ name: 'Organization', handle: 'organization' });
+  const member = await createAccount({ name: 'Member', handle: 'member' });
+  await setAffiliation(member.id, organization.id);
+  await db.accounts.update(organization.id, {
+    showOwnOrganizationBadge: true,
+    avatarMediaId: 'avatar',
+  });
+  let own = (await db.accounts.get(organization.id))!;
+  const affiliated = (await db.accounts.get(member.id))!;
+  expect(organizationBadgeTargetId(own)).toBe(organization.id);
+  expect(organizationBadgeTargetId(affiliated)).toBe(organization.id);
+  expect(organizationBadgeMediaId(own)).toBe('avatar');
+  await db.accounts.update(organization.id, { organizationBadgeMediaId: 'dedicated' });
+  own = (await db.accounts.get(organization.id))!;
+  expect(organizationBadgeMediaId(own)).toBe('dedicated');
+  expect(organizationBadgeMediaId(await db.accounts.get(affiliated.affiliationAccountId!))).toBe(
+    'dedicated',
+  );
+  await db.accounts.update(organization.id, { showOwnOrganizationBadge: false });
+  own = (await db.accounts.get(organization.id))!;
+  expect(organizationBadgeTargetId(own)).toBeUndefined();
+  expect(organizationBadgeTargetId(affiliated)).toBe(organization.id);
+  expect(organizationBadgeMediaId(own)).toBe('dedicated');
+});
+
+it('preserves the organization badge image and own display flag through backup and merge', async () => {
+  const organization = await createAccount({ name: 'Organization', handle: 'organization' });
+  const member = await createAccount({ name: 'Member', handle: 'member' });
+  await db.media.add({
+    id: 'dedicated',
+    ownerId: organization.id,
+    blob: new Blob(['image'], { type: 'image/png' }),
+    mime: 'image/png',
+    name: 'badge.png',
+    createdAt: Date.now(),
+  });
+  await db.accounts.update(organization.id, {
+    showOwnOrganizationBadge: true,
+    organizationBadgeMediaId: 'dedicated',
+  });
+  await setAffiliation(member.id, organization.id);
+  const backup = await exportBackup();
+  await importBackup(new File([backup], 'full.zip'), 'replace');
+  expect((await db.accounts.get(organization.id))?.organizationBadgeMediaId).toBe('dedicated');
+  expect((await db.accounts.get(organization.id))?.showOwnOrganizationBadge).toBe(true);
+  await importBackup(new File([backup], 'full.zip'), 'merge');
+  const merged = await db.accounts.where('handle').equals('organization_1').first();
+  expect(merged?.showOwnOrganizationBadge).toBe(true);
+  expect(merged?.organizationBadgeMediaId).not.toBe('dedicated');
+  expect((await db.media.get(merged!.organizationBadgeMediaId!))?.ownerId).toBe(merged?.id);
+  const mergedMember = await db.accounts.where('handle').equals('member_1').first();
+  expect(mergedMember?.affiliationAccountId).toBe(merged?.id);
+  const scoped = await exportBackup(organization.id);
+  const scopedData = JSON.parse(
+    await (await JSZip.loadAsync(scoped)).file('data.json')!.async('string'),
+  );
+  expect(scopedData.accounts[0].organizationBadgeMediaId).toBe('dedicated');
+  expect(scopedData.media.some((media: { id: string }) => media.id === 'dedicated')).toBe(true);
 });
 
 it('rejects self affiliation, missing targets and cycles', async () => {
