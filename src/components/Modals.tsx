@@ -19,7 +19,7 @@ import { formatExactCount } from '@/lib/actions';
 import { useUI } from '@/lib/store';
 import { resolveMentionIds } from '@/lib/mentions';
 import { displayedFollowerCount, rebaseFollowerCount } from '@/lib/follower-rules';
-import { validateAffiliationChange } from '@/lib/affiliations';
+import { affiliationCyclePath, validateAffiliationChange } from '@/lib/affiliations';
 import { engagementScore } from '@/lib/follower-simulation';
 import {
   displayedCounts,
@@ -129,7 +129,7 @@ export function ModalContent({
     return (
       <ProfileForm
         account={active}
-        onSave={async (changes, followersEdited) => {
+        onSave={async (changes, followersEdited, replaceTargetId) => {
           try {
             await db.transaction('rw', [db.accounts, db.follows], async () => {
               const latest = await db.accounts.get(active.id);
@@ -141,11 +141,22 @@ export function ModalContent({
                   rebaseFollowerCount(latest, changes.followersBase!, localCount),
                 );
               }
-              validateAffiliationChange(
-                await db.accounts.toArray(),
-                active.id,
-                changes.affiliationAccountId,
-              );
+              const accounts = await db.accounts.toArray();
+              const target = accounts.find((row) => row.id === replaceTargetId);
+              const directReverse =
+                replaceTargetId === changes.affiliationAccountId &&
+                target?.affiliationAccountId === active.id;
+              const nextAccounts = directReverse
+                ? accounts.map((row) =>
+                    row.id === target.id ? { ...row, affiliationAccountId: undefined } : row,
+                  )
+                : accounts;
+              validateAffiliationChange(nextAccounts, active.id, changes.affiliationAccountId);
+              if (directReverse)
+                await db.accounts.update(target.id, {
+                  affiliationAccountId: undefined,
+                  updatedAt: now(),
+                });
               await db.accounts.put({ ...latest, ...changes });
             });
             close();
@@ -328,7 +339,11 @@ function ProfileForm({
   onSave,
 }: {
   account: Account;
-  onSave: (v: Partial<Account>, followersEdited: boolean) => void;
+  onSave: (
+    v: Partial<Account>,
+    followersEdited: boolean,
+    replaceTargetId?: string,
+  ) => Promise<void>;
 }) {
   const t = useT();
   const [name, setName] = useState(account.name),
@@ -344,6 +359,8 @@ function ProfileForm({
     ),
     [badge, setBadge] = useState(account.badge),
     [affiliationAccountId, setAffiliationAccountId] = useState(account.affiliationAccountId ?? ''),
+    [replaceAffiliation, setReplaceAffiliation] = useState(false),
+    [affiliationError, setAffiliationError] = useState(''),
     [showOwnOrganizationBadge, setShowOwnOrganizationBadge] = useState(
       account.showOwnOrganizationBadge ?? false,
     ),
@@ -367,6 +384,8 @@ function ProfileForm({
     [avatar, setAvatar] = useState<File>(),
     [header, setHeader] = useState<File>();
   const accounts = useLiveQuery(() => db.accounts.toArray(), []) ?? [];
+  const cyclePath = affiliationCyclePath(accounts, account.id, affiliationAccountId || undefined);
+  const directReverse = cyclePath?.length === 2;
   const affiliationCandidates = accounts
     .filter(
       (candidate) =>
@@ -399,6 +418,17 @@ function ProfileForm({
       className="profile-form"
       onSubmit={async (e) => {
         e.preventDefault();
+        const latestAccounts = await db.accounts.toArray();
+        const latestCycle = affiliationCyclePath(
+          latestAccounts,
+          account.id,
+          affiliationAccountId || undefined,
+        );
+        if (latestCycle && (latestCycle.length !== 2 || !replaceAffiliation)) {
+          setAffiliationError(t('所属関係を確認してから保存してください。'));
+          return;
+        }
+        setAffiliationError('');
         const normalized = handle.trim().replace(/^@/, '').toLowerCase();
         if (!/^[a-z0-9_]{1,20}$/.test(normalized)) return alert(t('ユーザーIDが無効です'));
         const duplicate = await db.accounts.where('handle').equals(normalized).first();
@@ -444,7 +474,11 @@ function ProfileForm({
             return alert(t('組織バッジには画像ファイルを選択してください'));
           changes.organizationBadgeMediaId = await saveMedia(organizationBadgeFile, account.id);
         }
-        onSave(changes, followersEdited);
+        await onSave(
+          changes,
+          followersEdited,
+          latestCycle?.length === 2 ? affiliationAccountId : undefined,
+        );
       }}
     >
       <div className="profile-edit-images">
@@ -688,7 +722,11 @@ function ProfileForm({
             type="button"
             className="menu-item"
             aria-pressed={!affiliationAccountId}
-            onClick={() => setAffiliationAccountId('')}
+            onClick={() => {
+              setAffiliationAccountId('');
+              setReplaceAffiliation(false);
+              setAffiliationError('');
+            }}
           >
             {t('所属なし')} {!affiliationAccountId && <Check size={16} />}
           </button>
@@ -698,7 +736,11 @@ function ProfileForm({
               className="menu-item"
               key={candidate.id}
               aria-pressed={affiliationAccountId === candidate.id}
-              onClick={() => setAffiliationAccountId(candidate.id)}
+              onClick={() => {
+                setAffiliationAccountId(candidate.id);
+                setReplaceAffiliation(false);
+                setAffiliationError('');
+              }}
             >
               <Avatar account={candidate} size={32} />
               <span className="affiliation-option-label">
@@ -711,6 +753,34 @@ function ProfileForm({
             </button>
           ))}
         </div>
+        {cyclePath && (
+          <div className="affiliation-cycle" role="group" aria-label={t('所属関係の確認')}>
+            <p>
+              {t('この選択では所属関係が循環します。')}{' '}
+              <strong>
+                {cyclePath
+                  .map((id) => accounts.find((candidate) => candidate.id === id)?.name ?? id)
+                  .join(' → ')}
+              </strong>
+            </p>
+            {directReverse ? (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={replaceAffiliation}
+                  onChange={(event) => {
+                    setReplaceAffiliation(event.target.checked);
+                    setAffiliationError('');
+                  }}
+                />
+                {t('選択したアカウントの現在の所属を解除し、所属関係を入れ替える')}
+              </label>
+            ) : (
+              <p>{t('経由するアカウントの所属を先に変更してください。')}</p>
+            )}
+            {affiliationError && <p role="alert">{affiliationError}</p>}
+          </div>
+        )}
       </div>
       <div className="field organization-badge-settings">
         <label className="organization-badge-toggle" htmlFor="profile-own-organization-badge">

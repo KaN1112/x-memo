@@ -274,3 +274,47 @@ test('later accounts can own a badge and multiple later accounts can join them',
     .click();
   await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(2);
 });
+
+test('explains a reverse affiliation and swaps it only after confirmation', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('表示名').fill('First');
+  await page.getByLabel('ユーザーID').fill('first');
+  await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  await page.locator('.account-switch').click();
+  await page.getByRole('button', { name: 'アカウントを追加' }).click();
+  await page.getByLabel('表示名').fill('Second');
+  await page.getByLabel('ユーザーID').fill('second');
+  await page
+    .getByRole('dialog', { name: 'アカウントを追加' })
+    .getByRole('button', { name: '作成', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  const editor = page.getByRole('dialog', { name: 'プロフィールを編集' });
+  await editor.getByLabel('所属バッジ').fill('First');
+  await editor.locator('.affiliation-options .menu-item').filter({ hasText: 'First' }).click();
+  await editor.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveAttribute('title', /First/);
+
+  await page.locator('.account-switch').click();
+  await page.locator('.popover .menu-item').filter({ hasText: '@first' }).click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  await editor.getByLabel('所属バッジ').fill('Second');
+  await editor.locator('.affiliation-options .menu-item').filter({ hasText: 'Second' }).click();
+  await expect(editor.locator('.affiliation-cycle')).toContainText('Second → First');
+  await editor.getByRole('button', { name: '保存' }).click();
+  await expect(editor.getByRole('alert')).toContainText('所属関係を確認');
+  await expect(editor).toBeVisible();
+  await editor.getByRole('checkbox', { name: /所属関係を入れ替える/ }).check();
+  await editor.getByRole('button', { name: '保存' }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveAttribute('title', /Second/);
+  await page.reload();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveAttribute('title', /Second/);
+  await page.locator('.account-switch').click();
+  await page.locator('.popover .menu-item').filter({ hasText: '@second' }).click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(0);
+});

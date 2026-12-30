@@ -264,6 +264,13 @@ const english: Record<string, string> = {
   組織バッジには画像ファイルを選択してください: 'Choose an image file for the organization badge.',
   所属なし: 'No affiliation',
   所属先を検索: 'Search affiliations',
+  所属関係の確認: 'Confirm affiliation relationship',
+  'この選択では所属関係が循環します。': 'This selection would create a circular affiliation.',
+  '選択したアカウントの現在の所属を解除し、所属関係を入れ替える':
+    'Remove the selected account’s current affiliation and reverse the relationship',
+  '経由するアカウントの所属を先に変更してください。':
+    'Change the affiliation of an account in this chain first.',
+  '所属関係を確認してから保存してください。': 'Confirm the affiliation change before saving.',
   所属メンバー: 'Affiliated members',
   所属メンバーはいません: 'No affiliated members',
   メンバーを追加: 'Add a member',

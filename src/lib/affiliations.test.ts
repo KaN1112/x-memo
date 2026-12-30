@@ -3,6 +3,7 @@ import { beforeEach, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { createAccount, deleteAccount } from './actions';
 import {
+  affiliationCyclePath,
   organizationBadgeMediaId,
   organizationBadgeTargetIds,
   setAffiliation,
@@ -13,6 +14,18 @@ import { db } from './db';
 
 beforeEach(async () => {
   for (const table of db.tables) await table.clear();
+});
+
+it('identifies direct and longer affiliation cycles before saving', () => {
+  const accounts = [
+    { id: 'a' },
+    { id: 'b', affiliationAccountId: 'c' },
+    { id: 'c', affiliationAccountId: 'a' },
+  ];
+  expect(affiliationCyclePath(accounts, 'a', 'b')).toEqual(['b', 'c', 'a']);
+  expect(affiliationCyclePath(accounts, 'c', 'a')).toBeNull();
+  expect(affiliationCyclePath(accounts, 'a', 'c')).toEqual(['c', 'a']);
+  expect(affiliationCyclePath(accounts, 'a')).toBeNull();
 });
 
 it('sets, changes and removes an affiliation independently of the verification badge', async () => {

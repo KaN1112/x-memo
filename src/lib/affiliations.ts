@@ -19,6 +19,26 @@ export function organizationBadgeMediaId(
   return organization?.organizationBadgeMediaId ?? organization?.avatarMediaId;
 }
 
+/** The chain that would close a cycle when accountId joins targetId. */
+export function affiliationCyclePath(
+  accounts: Pick<Account, 'id' | 'affiliationAccountId'>[],
+  accountId: string,
+  targetId?: string,
+): string[] | null {
+  if (!targetId) return null;
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const path: string[] = [];
+  const visited = new Set<string>();
+  let currentId: string | undefined = targetId;
+  while (currentId && !visited.has(currentId)) {
+    path.push(currentId);
+    if (currentId === accountId) return path;
+    visited.add(currentId);
+    currentId = byId.get(currentId)?.affiliationAccountId;
+  }
+  return null;
+}
+
 /** Validate the whole graph, including references that an import may introduce. */
 export function validateAffiliations(accounts: Pick<Account, 'id' | 'affiliationAccountId'>[]) {
   const byId = new Map(accounts.map((account) => [account.id, account]));
