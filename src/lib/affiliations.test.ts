@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { createAccount, deleteAccount } from './actions';
 import {
   organizationBadgeMediaId,
-  organizationBadgeTargetId,
+  organizationBadgeTargetIds,
   setAffiliation,
   validateAffiliations,
 } from './affiliations';
@@ -43,8 +43,8 @@ it('keeps an organization own badge independent of its members and uses one shar
   });
   let own = (await db.accounts.get(organization.id))!;
   const affiliated = (await db.accounts.get(member.id))!;
-  expect(organizationBadgeTargetId(own)).toBe(organization.id);
-  expect(organizationBadgeTargetId(affiliated)).toBe(organization.id);
+  expect(organizationBadgeTargetIds(own)).toEqual([organization.id]);
+  expect(organizationBadgeTargetIds(affiliated)).toEqual([organization.id]);
   expect(organizationBadgeMediaId(own)).toBe('avatar');
   await db.accounts.update(organization.id, { organizationBadgeMediaId: 'dedicated' });
   own = (await db.accounts.get(organization.id))!;
@@ -54,9 +54,26 @@ it('keeps an organization own badge independent of its members and uses one shar
   );
   await db.accounts.update(organization.id, { showOwnOrganizationBadge: false });
   own = (await db.accounts.get(organization.id))!;
-  expect(organizationBadgeTargetId(own)).toBeUndefined();
-  expect(organizationBadgeTargetId(affiliated)).toBe(organization.id);
+  expect(organizationBadgeTargetIds(own)).toEqual([]);
+  expect(organizationBadgeTargetIds(affiliated)).toEqual([organization.id]);
   expect(organizationBadgeMediaId(own)).toBe('dedicated');
+});
+
+it('shows both badges when a later account belongs to one organization and owns another', async () => {
+  const first = await createAccount({ name: 'First', handle: 'first' });
+  const second = await createAccount({ name: 'Second', handle: 'second' });
+  const third = await createAccount({ name: 'Third', handle: 'third' });
+  await setAffiliation(second.id, first.id);
+  await db.accounts.update(second.id, { showOwnOrganizationBadge: true });
+  await setAffiliation(third.id, second.id);
+  expect(organizationBadgeTargetIds(await db.accounts.get(second.id))).toEqual([
+    first.id,
+    second.id,
+  ]);
+  expect(organizationBadgeTargetIds(await db.accounts.get(third.id))).toEqual([second.id]);
+  await db.accounts.update(second.id, { showOwnOrganizationBadge: false });
+  expect(organizationBadgeTargetIds(await db.accounts.get(second.id))).toEqual([first.id]);
+  expect(organizationBadgeTargetIds(await db.accounts.get(third.id))).toEqual([second.id]);
 });
 
 it('preserves the organization badge image and own display flag through backup and merge', async () => {

@@ -211,3 +211,66 @@ test('organization can show its own badge while members keep the shared image wh
   await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
   await expect(page.locator('.profile-name .affiliation-badge img')).toBeVisible();
 });
+
+test('later accounts can own a badge and multiple later accounts can join them', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByLabel('表示名').fill('First');
+  await page.getByLabel('ユーザーID').fill('first');
+  await page.getByRole('button', { name: 'アカウントを作成' }).click();
+  const addAccount = async (name: string, handle: string) => {
+    await page.locator('.account-switch').click();
+    await page.getByRole('button', { name: 'アカウントを追加' }).click();
+    await page.getByLabel('表示名').fill(name);
+    await page.getByLabel('ユーザーID').fill(handle);
+    await page
+      .getByRole('dialog', { name: 'アカウントを追加' })
+      .getByRole('button', { name: '作成', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  };
+  await addAccount('Second Team', 'secondteam');
+  await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+  const editor = page.getByRole('dialog', { name: 'プロフィールを編集' });
+  await editor.getByLabel('所属バッジ').fill('First');
+  await editor.locator('.affiliation-options .menu-item').filter({ hasText: 'First' }).click();
+  await editor.getByLabel('自分の組織バッジを表示する').check();
+  await editor.getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(2);
+  await page.locator('.profile-name .affiliation-badge').first().click();
+  await expect(page.locator('.profile-handle-line')).toContainText('@first');
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(2);
+  for (const [name, handle] of [
+    ['Third', 'third'],
+    ['Fourth', 'fourth'],
+  ]) {
+    await addAccount(name, handle);
+    await page.getByRole('button', { name: 'プロフィールを編集' }).click();
+    await editor.getByLabel('所属バッジ').fill('Second Team');
+    await editor
+      .locator('.affiliation-options .menu-item')
+      .filter({ hasText: 'Second Team' })
+      .click();
+    await editor.getByRole('button', { name: '保存' }).click();
+    await expect(page.locator('.profile-name .affiliation-badge')).toHaveAttribute(
+      'title',
+      /Second Team/,
+    );
+  }
+  await page.locator('.account-switch').click();
+  await page.locator('.popover .menu-item').filter({ hasText: '@secondteam' }).click();
+  await page.getByRole('button', { name: 'プロフィール', exact: true }).click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /所属メンバー · 2/ })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(2);
+  await page.reload();
+  await page.getByRole('button', { name: 'メニュー' }).click();
+  await page
+    .getByRole('dialog', { name: 'メニュー' })
+    .getByRole('button', { name: 'プロフィール' })
+    .click();
+  await expect(page.locator('.profile-name .affiliation-badge')).toHaveCount(2);
+});

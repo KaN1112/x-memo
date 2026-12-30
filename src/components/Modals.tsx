@@ -725,6 +725,7 @@ function ProfileForm({
         <p className="help">
           {t('自己表示をOFFにしても、所属メンバーのバッジには組織画像が表示されます。')}
         </p>
+        <p className="help">{t('所属先バッジと自分の組織バッジは同時に表示できます。')}</p>
         <div className="organization-badge-source">
           <label>
             <input

@@ -21,7 +21,7 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { db } from '@/lib/db';
-import { organizationBadgeMediaId, organizationBadgeTargetId } from '@/lib/affiliations';
+import { organizationBadgeMediaId, organizationBadgeTargetIds } from '@/lib/affiliations';
 import { formatCount, formatExactCount, safeUrl } from '@/lib/actions';
 import { ImageViewer } from './ImageViewer';
 import { displayedCounts } from '@/lib/simulation';
@@ -120,22 +120,18 @@ export function BadgeMark({ account }: { account?: Account }) {
   );
 }
 export function AffiliationBadge({
-  account,
+  organizationId,
   size = 16,
   onProfile,
   previewSrc,
 }: {
-  account?: Account;
+  organizationId: string;
   size?: number;
   onProfile?: (id: string) => void;
   previewSrc?: string;
 }) {
   const t = useT();
-  const targetId = organizationBadgeTargetId(account);
-  const organization = useLiveQuery(
-    () => (targetId ? db.accounts.get(targetId) : undefined),
-    [targetId],
-  );
+  const organization = useLiveQuery(() => db.accounts.get(organizationId), [organizationId]);
   const mediaId = organizationBadgeMediaId(organization);
   const media = useLiveQuery(() => (mediaId ? db.media.get(mediaId) : undefined), [mediaId]);
   const [src, setSrc] = useState('');
@@ -148,10 +144,10 @@ export function AffiliationBadge({
     setSrc(url);
     return () => URL.revokeObjectURL(url);
   }, [media]);
-  if (!organization || !targetId) return null;
+  if (!organization) return null;
   const open = () => {
-    if (onProfile) onProfile(targetId);
-    else window.dispatchEvent(new CustomEvent('xmemo:profile', { detail: targetId }));
+    if (onProfile) onProfile(organizationId);
+    else window.dispatchEvent(new CustomEvent('xmemo:profile', { detail: organizationId }));
   };
   return (
     <span
@@ -192,16 +188,20 @@ export function IdentityMarks({
   onProfile?: (id: string) => void;
   previewSrc?: string;
 }) {
-  if (!account || (account.badge === 'none' && !organizationBadgeTargetId(account))) return null;
+  const targetIds = organizationBadgeTargetIds(account);
+  if (!account || (account.badge === 'none' && targetIds.length === 0)) return null;
   return (
     <span className="identity-marks">
       <BadgeMark account={account} />
-      <AffiliationBadge
-        account={account}
-        size={size}
-        onProfile={onProfile}
-        previewSrc={previewSrc}
-      />
+      {targetIds.map((organizationId) => (
+        <AffiliationBadge
+          key={organizationId}
+          organizationId={organizationId}
+          size={size}
+          onProfile={onProfile}
+          previewSrc={organizationId === account.id ? previewSrc : undefined}
+        />
+      ))}
     </span>
   );
 }

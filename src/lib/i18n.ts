@@ -251,6 +251,8 @@ const english: Record<string, string> = {
   自分の組織バッジを表示する: 'Show my organization badge',
   '自己表示をOFFにしても、所属メンバーのバッジには組織画像が表示されます。':
     'Turning off your own badge does not hide it from affiliated members.',
+  '所属先バッジと自分の組織バッジは同時に表示できます。':
+    'You can show both your affiliation badge and your own organization badge.',
   プロフィール画像をバッジとして使用する: 'Use profile image as badge',
   専用のバッジ画像をアップロードする: 'Upload a dedicated badge image',
   組織バッジ画像: 'Organization badge image',

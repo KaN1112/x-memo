@@ -1,11 +1,16 @@
 import { db } from './db';
 import type { Account } from './model';
 
-/** Membership and an organization's own badge are deliberately separate. */
-export function organizationBadgeTargetId(
+/** A local account may belong to one organization and represent its own organization. */
+export function organizationBadgeTargetIds(
   account?: Pick<Account, 'id' | 'affiliationAccountId' | 'showOwnOrganizationBadge'>,
-) {
-  return account?.showOwnOrganizationBadge ? account.id : account?.affiliationAccountId;
+): string[] {
+  if (!account) return [];
+  const targets: string[] = [];
+  if (account.affiliationAccountId && account.affiliationAccountId !== account.id)
+    targets.push(account.affiliationAccountId);
+  if (account.showOwnOrganizationBadge) targets.push(account.id);
+  return targets;
 }
 
 export function organizationBadgeMediaId(
